@@ -73,6 +73,30 @@ impl TestApp {
         Some(TestApp { booted: boot(config).await.unwrap(), _dir: dir })
     }
 
+    pub async fn boot_fixtures() -> TestApp {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let secret = parity_env("SECRET_KEY_BASE").unwrap();
+        let config = Config::from_lookup(|name| match name {
+            "SECRET_KEY_BASE" => Some(secret.clone()),
+            "DISABLE_SSL" => Some("true".into()),
+            "CAMPFIRE_STORAGE_PATH" => Some(root.clone()),
+            _ => None,
+        })
+        .unwrap();
+        let booted = boot(config).await.unwrap();
+        booted
+            .app
+            .db
+            .write(|tx| {
+                let options = campfire_db::fixtures::Options { now: tx.now(), bcrypt_cost: 4 };
+                campfire_db::fixtures::load(tx.conn(), &campfire_db::fixtures::reference_dir(), &options)
+            })
+            .await
+            .unwrap();
+        TestApp { booted, _dir: dir }
+    }
+
     pub fn db(&self) -> &campfire_db::Database {
         &self.booted.app.db
     }

@@ -3,10 +3,12 @@
 // The output is one node per line with sorted attributes and collapsed whitespace, so a line diff
 // reads like a DOM diff. Volatile values become *typed* placeholders: a token for the wrong record
 // still differs, and timestamps are decoded relative to the seed clock instead of masked away.
+import { isUiPolishStylesheet } from "./overrides.ts"
 import { createHash } from "node:crypto"
 import { parse, parseFragment } from "parse5"
 
 export interface NormalizeOptions {
+  referenceHomeLogo?: boolean
   seedTime?: number // epoch ms: the seed's clock.now, which timestamps are decoded against
   frozenServerClock?: boolean // servers run with --freeze: expiries are exact too
 }
@@ -69,8 +71,14 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
     }
   }
   const tag = node.tagName as string
-  if (isForgeryToken(tag, node.attrs)) return
-  const attrs = node.attrs
+  if (isForgeryToken(tag, node.attrs) || isUiPolishStylesheet(tag, node.attrs)) return
+  const oldHomeLogo = options.referenceHomeLogo && tag === "a" && node.attrs.length === 4 &&
+    attrValue(node, "id") === "app-logo" && attrValue(node, "href") === "https://once.com" &&
+    attrValue(node, "target") === "_blank" && attrValue(node, "aria-label") === "Once software from 37signals home page"
+  const sourceAttrs = oldHomeLogo ? [
+    { name: "id", value: "app-logo" }, { name: "href", value: "/" }, { name: "aria-label", value: "Campfire home" },
+  ] : node.attrs
+  const attrs = sourceAttrs
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
     .map((a: any) => formatAttr(tag, a.name, maskAttr(tag, a.name, a.value, node.attrs, options)))

@@ -214,6 +214,10 @@ pub(crate) async fn find_paged_messages(c: &Ctx, room: &Room) -> Result<Vec<Mess
 /// one transaction), then `process_attachment`. The upload's file is copied into storage and the
 /// body canonicalized before the transaction, so the writer only inserts rows.
 pub(crate) async fn create_message(c: &Ctx, room: &Room, attributes: MessageParams) -> Result<Message> {
+    create_message_inner(c, room, attributes, false).await.map(|(message, _)| message)
+}
+
+pub(crate) async fn create_message_inner(c: &Ctx, room: &Room, attributes: MessageParams, deduplicate: bool) -> Result<(Message, bool)> {
     let creator_id = require_current_user(c)?.id;
     let room_id = room.id;
     let attachment = match attributes.attachment {
@@ -225,9 +229,15 @@ pub(crate) async fn create_message(c: &Ctx, room: &Room, attributes: MessagePara
         Some(body) => Some(canonicalize_body(c.app(), body, Some(c.request.host())).await?),
         None => None,
     };
-    let (message, blob) = c
+    let (message, blob, created) = c
         .app()
         .write(move |tx| {
+            if deduplicate
+                && let Some(key) = attributes.client_message_id.as_deref()
+                && let Some(message) = find_client_message(tx.conn(), room_id, creator_id, key)?
+            {
+                return Ok((message, None, false));
+            }
             let blob = attachment.map(|staged| save_staged(tx, staged)).transpose()?;
             let message = Message::create(
                 tx,
@@ -239,17 +249,39 @@ pub(crate) async fn create_message(c: &Ctx, room: &Room, attributes: MessagePara
                     attachment_blob_id: blob.as_ref().map(|blob| blob.id),
                 },
             )?;
-            Ok((message, blob))
+            Ok((message, blob, true))
         })
         .await?;
     // Without an attachment, `message` is the row as stored: nothing after the commit writes to it,
     // and Rails answers with the same record (`create!(attributes).tap(&:process_attachment)`,
     // reference/app/models/message/attachment.rb). Analyzing an attachment touches the message, so
     // then it's read back.
-    let Some(blob) = blob else { return Ok(message) };
+    let Some(blob) = blob else { return Ok((message, created)) };
     let id = message.id;
-    process_attachment(c.app(), blob).await?;
-    c.app().read(move |conn| Message::find(conn, id)).await
+    if let Err(error) = process_attachment(c.app(), blob).await {
+        if !deduplicate {
+            return Err(error);
+        }
+        tracing::warn!(message_id = id, ?error, "native message attachment processing failed after persistence");
+    }
+    c.app().read(move |conn| Message::find(conn, id)).await.map(|message| (message, created))
+}
+
+pub(crate) fn find_client_message(
+    conn: &campfire_db::Connection,
+    room_id: i64,
+    creator_id: i64,
+    key: &str,
+) -> campfire_db::Result<Option<Message>> {
+    use rusqlite::OptionalExtension;
+    let id = conn
+        .query_row(
+            "SELECT id FROM messages WHERE room_id = ? AND creator_id = ? AND client_message_id = ? ORDER BY id LIMIT 1",
+            [room_id.to_string(), creator_id.to_string(), key.to_string()],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    id.map(|id| Message::find(conn, id)).transpose()
 }
 
 /// Inserts a staged blob's row, keeping its file once the transaction commits.

@@ -11,6 +11,7 @@ import { PARITY_DIR, REPO_DIR } from "./config.ts"
 import { cellId, interpolate, interpolateStep, isFragment, loadLabels } from "./inventory.ts"
 import type { Job, Labels, Masks, State } from "./inventory.ts"
 import { maskText, normalizeResponse, normalizeDocument } from "./normalize.ts"
+import { referenceUiPolishScript, uiPolishCss } from "./overrides.ts"
 import { CableLog, NetworkLog } from "./network.ts"
 import { DETERMINISM_SCRIPT, PageTracker, READINESS_SCRIPT, waitForReady } from "./readiness.ts"
 import type { SessionCache } from "./session.ts"
@@ -18,6 +19,7 @@ import { runStep } from "./steps.ts"
 import type { StepContext } from "./steps.ts"
 
 export interface Target {
+  referenceUiPolish?: boolean
   name: string // "expected" | "actual" | ...
   url: string // the real server
   origin: string // what the browser sees (shared by all targets; see proxy.ts)
@@ -125,12 +127,13 @@ async function capturePage(
   const pages: Record<string, Page> = {}
   const trackers: Record<string, PageTracker> = {}
   const networks: Record<string, NetworkLog> = {}
-  const normalizeOptions = { seedTime: Date.parse(env.time) }
+  const normalizeOptions = { seedTime: Date.parse(env.time), referenceHomeLogo: target.referenceUiPolish === true }
   let serverResponse: Response | null = null
 
   // Contexts are set up one actor at a time so multi-user states connect in a fixed order.
   for (const [actor, user] of Object.entries(actors)) {
     const context = await newContext(user, labels)
+    await context.addInitScript({ content: referenceUiPolishScript(uiPolishCss(), target.referenceUiPolish === true) })
     await freezeClock(context, env.time)
     await context.addInitScript({ path: DETERMINISM_SCRIPT })
     if (state.notifications === "granted") await context.addInitScript(NOTIFICATIONS_GRANTED)
@@ -170,7 +173,7 @@ async function capturePage(
   if (response) {
     const html = await response.text().catch(() => "")
     fs.writeFileSync(base + ".server.html", html)
-    fs.writeFileSync(base + ".server.norm.html", mask(normalizeDocument(html, { seedTime })))
+    fs.writeFileSync(base + ".server.norm.html", mask(normalizeDocument(html, { seedTime, referenceHomeLogo: target.referenceUiPolish === true })))
   }
 
   if (Object.keys(pages).length > 1) {

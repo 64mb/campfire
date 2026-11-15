@@ -122,7 +122,18 @@ fn compiled_files_are_byte_identical_to_the_reference_precompile() {
 #[test]
 fn stylesheet_link_tag_all_matches_the_reference() {
     let tags = campfire_assets::stylesheet_link_tag_all(&[("data-turbo-track", "reload")]);
-    assert_eq!(tags.html, fixture("stylesheet_link_tag_all.html"));
+    let href = campfire_assets::stylesheet_path("z-ui-polish.css");
+    let polish_tag = format!("<link rel=\"stylesheet\" href=\"{href}\" data-turbo-track=\"reload\" />");
+    let (reference_html, last_tag) = tags.html.rsplit_once('\n').expect("reference stylesheets followed by UI polish");
+    assert_eq!(last_tag, polish_tag);
+    assert_eq!(reference_html, fixture("stylesheet_link_tag_all.html"));
+    assert_eq!(tags.html.matches(&polish_tag).count(), 1);
+
+    let (polish_preload, reference_preloads) = tags.preload_links.split_last().unwrap();
+    assert_eq!(polish_preload, &format!("<{href}>; rel=preload; as=style; nopush"));
+    assert_eq!(campfire_assets::append_preload_links("", reference_preloads), fixture("link_header.txt"));
+    assert_eq!(campfire_assets::append_preload_links("", std::slice::from_ref(polish_preload)), *polish_preload);
+    // the full header still respects the existing size limit, which may exclude the final stylesheet
     assert_eq!(campfire_assets::append_preload_links("", &tags.preload_links), fixture("link_header.txt"));
 }
 

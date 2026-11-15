@@ -34,6 +34,7 @@ pub mod accounts;
 pub mod autocompletable;
 pub mod first_runs;
 pub mod messages;
+pub mod mobile;
 pub mod presenters;
 pub mod pwa;
 pub mod qr_code;
@@ -133,6 +134,12 @@ pub fn routes() -> &'static [Route] {
 #[rustfmt::skip]
 static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
     vec![
+        post("/api/v1/session", "mobile#create_session", mobile::create_session),
+        delete("/api/v1/session", "mobile#destroy_session", mobile::destroy_session),
+        get("/api/v1/me", "mobile#me", mobile::me),
+        get("/api/v1/rooms", "mobile#rooms", mobile::rooms),
+        get("/api/v1/rooms/:room_id/messages", "mobile#messages", mobile::messages),
+        post("/api/v1/rooms/:room_id/messages", "mobile#create_message", mobile::create_message),
         get("/", "welcome#show", welcome::show),
         get("/first_run/new(.:format)", "first_runs#new", action_not_found),
         get("/first_run/edit(.:format)", "first_runs#edit", action_not_found),
@@ -539,8 +546,8 @@ mod tests {
     #[test]
     fn the_table_is_rails_routes_in_order() {
         let rails = vectors().routes;
-        let ours = routes();
-        for (i, (rails, ours)) in rails.iter().zip(ours).enumerate() {
+        let ours: Vec<_> = routes().iter().filter(|route| route.controller() != "mobile").collect();
+        for (i, (rails, ours)) in rails.iter().zip(&ours).enumerate() {
             let defaults: std::collections::BTreeMap<String, String> =
                 ours.defaults.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             assert_eq!(
@@ -649,7 +656,8 @@ mod tests {
             .recognitions
             .iter()
             .map(|sample| sample.path.clone())
-            .chain(vectors.routes.iter().flat_map(|route| filled_in(&route.path)));
+            .chain(vectors.routes.iter().flat_map(|route| filled_in(&route.path)))
+            .chain(routes().iter().filter(|route| route.controller() == "mobile").flat_map(|route| filled_in(route.pattern)));
         seeds.flat_map(|seed| [normalize_path(&seed), seed]).flat_map(|path| variants(&path)).collect()
     }
 

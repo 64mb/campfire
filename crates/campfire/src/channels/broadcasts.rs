@@ -68,6 +68,13 @@ impl Broadcasts {
         Self { server }
     }
 
+    fn mobile_message(&self, room: &Room, message: &Message) {
+        self.server.broadcast(
+            &super::mobile_room::stream_name(room.id),
+            &serde_json::json!({"type":"messages_changed","room_id":room.id,"message_id":message.id}),
+        );
+    }
+
     fn room_messages(room: &Room) -> [String; 2] {
         [room_gid(room).to_param(), MESSAGES.to_string()]
     }
@@ -87,6 +94,7 @@ impl Broadcasts {
     /// unread stream (`room.memberships.pluck(:user_id)`). Used by MessagesController#create,
     /// Webhook replies, and `Messages::ByBotsController`.
     pub fn message_create(&self, conn: &Connection, room: &Room, message: &Message, partials: &dyn Partials) -> campfire_db::Result<()> {
+        self.mobile_message(room, message);
         let html = partials.message(message);
         self.to(&Self::room_messages(room), Action::Append, &room_dom_id(room, MESSAGES), Some(&html), &[]);
         self.unread_room(conn, room)
@@ -107,12 +115,14 @@ impl Broadcasts {
 
     /// `message.broadcast_remove`: MessagesController#destroy and `User#remove_banned_content`.
     pub fn message_remove(&self, room: &Room, message: &Message) {
+        self.mobile_message(room, message);
         self.to(&Self::room_messages(room), Action::Remove, &message_dom_id(message, None), None, &[]);
     }
 
     /// MessagesController#update: replace `[message, :presentation]` with
     /// `messages/_presentation`, keeping the scroll position.
     pub fn message_replace(&self, room: &Room, message: &Message, partials: &dyn Partials) {
+        self.mobile_message(room, message);
         let html = partials.message_presentation(message);
         let target = message_dom_id(message, Some("presentation"));
         self.to(&Self::room_messages(room), Action::Replace, &target, Some(&html), MAINTAIN_SCROLL);

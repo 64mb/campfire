@@ -9,6 +9,7 @@
 
 pub mod broadcasts;
 mod connection;
+mod mobile_room;
 mod presence;
 mod read_rooms;
 pub mod revocation;
@@ -69,9 +70,11 @@ pub fn server(deps: Deps, config: Config) -> Cable {
 /// `Turbo::StreamsChannel` gets it with `RoomStreamsAreAuthorized` prepended.
 pub fn register(builder: ServerBuilder<CableUser>, db: &Database, streams: StreamsChannel) -> ServerBuilder<CableUser> {
     let (presence_db, room_db, messages_db, typing_db) = (db.clone(), db.clone(), db.clone(), db.clone());
+    let mobile_db = db.clone();
     let stock = streams.clone().guarded_by(room_messages::guarded_stream);
     builder
         .channel("ApplicationCable::Channel", || EmptyChannel)
+        .channel("MobileRoomChannel", move || mobile_room::MobileRoomChannel(mobile_db.clone()))
         .channel("HeartbeatChannel", || EmptyChannel)
         .channel("PresenceChannel", move || presence::PresenceChannel::new(presence_db.clone()))
         .channel("ReadRoomsChannel", || read_rooms::ReadRoomsChannel)

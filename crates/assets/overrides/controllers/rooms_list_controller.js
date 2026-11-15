@@ -31,11 +31,17 @@ export default class extends Controller {
     })
   }
 
+  roomTargetConnected(room) {
+    this.#markCurrentRoom(room)
+  }
+
   loaded() {
+    this.roomTargets.forEach(room => this.#markCurrentRoom(room))
     this.read({ detail: { roomId: Current.room.id } })
   }
 
   read({ detail: { roomId } }) {
+    this.roomTargets.forEach(room => this.#markCurrentRoom(room))
     const room = this.#findRoomTarget(roomId)
 
     if (room) {
@@ -99,6 +105,14 @@ export default class extends Controller {
       }
 
       this.dispatch("unread", { detail: { targetId: unreadRoom.id } })
+    }
+  }
+
+  #markCurrentRoom(room) {
+    if (room.dataset.roomId == Current.room?.id) {
+      room.setAttribute("aria-current", "page")
+    } else {
+      room.removeAttribute("aria-current")
     }
   }
 

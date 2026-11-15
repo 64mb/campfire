@@ -1,0 +1,642 @@
+:root {
+  color-scheme: light dark;
+  --color-bg: #ffffff;
+  --color-text: #18181b;
+  --color-text-reversed: #fafafa;
+  --color-message-bg: #f4f4f5;
+  --color-border: #f4f4f5;
+  --color-border-dark: #e4e4e7;
+  --color-border-darker: #a1a1aa;
+  --color-selected: #f4f4f5;
+  --color-selected-dark: #d4d4d8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #09090b;
+    --color-text: #fafafa;
+    --color-text-reversed: #18181b;
+    --color-message-bg: #18181b;
+    --color-border: #18181b;
+    --color-border-dark: #27272a;
+    --color-border-darker: #71717a;
+    --color-selected: #27272a;
+    --color-selected-dark: #3f3f46;
+  }
+}
+
+.btn:not(.avatar) {
+  border-radius: 0.55rem;
+}
+
+.avatar {
+  --avatar-border-radius: 22%;
+}
+
+.dialog {
+  border: 1px solid var(--color-border-dark);
+  border-radius: 0.85rem;
+}
+
+@media (min-width: 100ch) {
+  body.sidebar {
+    --sidebar-width: clamp(15rem, 20vw, 18rem);
+  }
+
+  body.sidebar #main-content {
+    border-inline: 0;
+    margin-inline: 0;
+  }
+
+  body.sidebar #nav:has(.room--current) {
+    margin-inline-start: 0;
+    padding-inline: 4rem 1rem;
+  }
+
+  body.sidebar #nav .room--current,
+  body.sidebar #nav > .account-logo {
+    margin-inline-start: 0;
+  }
+
+  body.sidebar #app-logo {
+    block-size: 2.5rem;
+    inline-size: 2.5rem;
+    inset: 0.8rem auto auto 1rem;
+    padding: 0.4rem;
+    filter: none;
+    opacity: 1;
+    z-index: 4;
+  }
+
+  body.sidebar #sidebar {
+    background-color: color-mix(in srgb, var(--color-bg) 97%, var(--color-text));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .message__body {
+    max-inline-size: min(100ch, 92%);
+  }
+}
+
+#nav .room--current {
+  --btn-background: transparent;
+  --btn-color: var(--color-text);
+  --btn-border-color: transparent;
+  min-inline-size: 0;
+  max-inline-size: calc(100% - 9rem);
+  padding-inline: 0.3rem;
+}
+
+#nav .room--current h1 {
+  font-weight: 650;
+  min-inline-size: 0;
+}
+
+#nav > .btn:not(.room--current),
+#nav [data-notifications-target="bell"],
+#nav .button_to_change_notifying > turbo-frame .btn {
+  flex-shrink: 0;
+}
+
+:where(a, button, summary, input, textarea, [contenteditable="true"], [tabindex]):focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 3px;
+}
+
+#sidebar .direct:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 3px;
+}
+
+#sidebar .rooms {
+  gap: 0.4rem;
+  padding-block: var(--block-space-half);
+}
+
+#sidebar .rooms .room[data-room-id] {
+  --btn-border-radius: 0.7rem;
+  --btn-border-color: transparent;
+
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding: 0.65rem 0.85rem;
+  text-align: start;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+#sidebar .rooms .room[aria-current="page"] {
+  --btn-background: var(--color-selected);
+  --btn-border-color: var(--color-selected-dark);
+
+  background-color: var(--color-selected);
+  font-weight: 650;
+}
+
+#sidebar .rooms .room.unread {
+  font-weight: 700;
+}
+
+@media (any-hover: hover) {
+  #sidebar .rooms .room:hover {
+    background-color: var(--color-selected);
+    box-shadow: none;
+    filter: none;
+  }
+}
+
+#sidebar .direct[aria-current="page"] .avatar {
+  outline: 2px solid var(--color-link);
+  outline-offset: 3px;
+}
+
+.sidebar__tools {
+  border-block-start: 1px solid var(--color-border-dark);
+}
+
+.composer {
+  padding-block-end: max(var(--block-space-half), env(safe-area-inset-bottom));
+}
+
+:is(#composer, .searches .composer > form) .composer__input {
+  --input-border-color: var(--color-border-dark);
+
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 4%, transparent);
+  padding: 3px;
+  min-block-size: 44px;
+}
+
+:is(#composer, .searches .composer > form) .composer__input:focus-within {
+  --input-border-color: var(--color-link);
+
+  box-shadow: 0 0 0 2px var(--color-selected);
+}
+
+:is(#composer, .searches .composer > form) .composer__input :is(lexxy-editor, [contenteditable="true"]):focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+#composer .lexxy-editor__content {
+  line-height: 1.55;
+}
+
+.message__body-content .lexxy-content {
+  line-height: 1.55;
+}
+
+.message__author {
+  font-weight: 600;
+}
+
+.message__permalink {
+  opacity: 0.7;
+}
+
+.message:focus-within .message__options-btn {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .composer .btn,
+  #nav > .btn,
+  #nav [data-notifications-target="bell"],
+  #nav .button_to_change_notifying > turbo-frame .btn,
+  .sidebar__tools .btn,
+  .sidebar__toggle {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .message__options-btn {
+    min-block-size: 36px;
+    min-inline-size: 36px;
+  }
+}
+
+@media (max-width: 100ch) {
+  :is(#composer, .searches .composer > form) .composer__input {
+    padding: 3px;
+  }
+
+  .message__body {
+    min-inline-size: 0;
+  }
+
+  .composer__filelist {
+    max-block-size: 30dvh;
+    overflow-y: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+#sidebar .rooms {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+#sidebar .rooms #shared_rooms {
+  display: contents;
+}
+
+#sidebar .rooms .room[data-room-id] {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  min-block-size: 2.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+#sidebar .rooms:has(.rooms__new-btn) #shared_rooms > .room:last-child {
+  grid-column: 1;
+}
+
+#sidebar .rooms .rooms__new-btn {
+  grid-column: 2;
+  display: grid;
+  place-items: center;
+  justify-content: center;
+  gap: 0;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  margin: 0;
+  padding: 0;
+  position: static;
+  inset: auto;
+}
+
+#sidebar .rooms .rooms__new-btn img {
+  display: block;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0;
+}
+
+@media (min-width: 100ch) {
+  body.sidebar #nav {
+    --btn-size: 2.25rem;
+
+    min-block-size: 3.75rem;
+    padding-block: 0.75rem;
+    align-items: center;
+  }
+
+  #nav > .btn:not(.room--current),
+  #nav [data-notifications-target="bell"],
+  #nav .button_to_change_notifying > turbo-frame .btn,
+  #nav > .account-logo {
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    padding: 0;
+  }
+
+  #nav .room--current {
+    min-block-size: 2.25rem;
+    padding-block: 0;
+  }
+
+  body.sidebar #app-logo {
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    inset-block-start: 0.75rem;
+    padding: 0.25rem;
+  }
+
+  #sidebar .directs {
+    padding-block-start: 0.75rem;
+  }
+
+  #sidebar .direct > .avatar,
+  #sidebar .direct > .avatar__group {
+    --avatar-size: 2.25rem;
+
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    margin-inline: 0;
+  }
+
+  #sidebar .direct .avatar__group .avatar {
+    --avatar-size: 1.0625rem;
+  }
+
+  #sidebar .direct .avatar--icon img {
+    inline-size: 1.25rem;
+    margin: 0;
+  }
+
+  .composer {
+    --btn-size: 2.25rem;
+
+    align-items: center;
+    padding-block: 0.75rem;
+  }
+
+  .composer > .btn,
+  #composer,
+  .searches .composer > form {
+    margin-block: 0;
+  }
+
+  .composer > .btn {
+    --btn-size: 2.75rem;
+
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+
+  .composer > .btn > img {
+    inline-size: 1.3125rem;
+    block-size: 1.3125rem;
+  }
+
+  .searches .composer > form {
+    min-inline-size: 0;
+  }
+
+  :is(#composer, .searches .composer > form) .composer__input {
+    min-block-size: 2.75rem;
+    padding: 3px;
+  }
+
+  :is(#composer, .searches .composer > form) .composer__input > .flex {
+    align-items: center;
+  }
+
+  :is(#composer, .searches .composer > form) .composer__input .btn {
+    --btn-size: 2.25rem;
+
+    margin-block: 0;
+    margin-inline-end: 0;
+  }
+
+  .sidebar__tools {
+    --btn-size: 2.25rem;
+    --avatar-size: 2.25rem;
+
+    min-block-size: 4.25rem;
+    align-items: center;
+    padding-block: 0.75rem;
+  }
+
+  .sidebar__tools .btn {
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    padding: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  #sidebar .rooms {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+
+  #sidebar .rooms .room[data-room-id],
+  #sidebar .rooms .rooms__new-btn {
+    min-block-size: 44px;
+  }
+
+  #sidebar .rooms .rooms__new-btn {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 100ch) {
+  body.sidebar #app-logo {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  #sidebar .direct {
+    min-inline-size: 44px;
+  }
+
+  #sidebar .direct > .avatar,
+  #sidebar .direct > .avatar__group {
+    --avatar-size: 44px;
+
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  #sidebar .direct .avatar__group .avatar {
+    --avatar-size: 21px;
+  }
+
+  :is(#composer, .searches .composer > form) .composer__input {
+    min-block-size: 52px;
+  }
+
+  .sidebar__tools {
+    min-block-size: 76px;
+  }
+}
+
+
+.dialog::backdrop {
+  background-image: none;
+  background-color: rgb(0 0 0 / 35%);
+  opacity: 1;
+}
+
+.notifications-help > summary.btn {
+  inline-size: auto;
+  block-size: auto;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  text-align: start;
+  white-space: normal;
+}
+
+.notifications-help > summary > img {
+  flex-shrink: 0;
+}
+
+.notifications-help > summary > strong {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel form:has(#account_name) > .flex {
+  gap: 0.75rem;
+}
+
+.panel form:has(#account_name) > .flex > label {
+  min-inline-size: 0;
+}
+
+#account_name {
+  block-size: 40px;
+  min-inline-size: 0;
+  font-size: 1rem;
+  padding-block: 0.4rem;
+}
+
+.panel form:has(#account_name) > .flex > details > summary.btn,
+.panel form:has(#account_name) > .flex > .btn {
+  --btn-size: 40px;
+
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+#account_users > li {
+  min-block-size: 44px;
+  column-gap: 0.75rem;
+  padding-block: 0.25rem;
+  align-items: center;
+}
+
+#account_users > li > .avatar,
+#account_users > li > .avatar img {
+  inline-size: 36px;
+  block-size: 36px;
+}
+
+#account_users > li .btn {
+  --btn-size: 36px;
+
+  inline-size: 36px;
+  block-size: 36px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  #account_name,
+  .panel form:has(#account_name) > .flex > details > summary.btn,
+  .panel form:has(#account_name) > .flex > .btn,
+  #account_users > li .btn {
+    min-block-size: 44px;
+  }
+
+  .panel form:has(#account_name) > .flex > details > summary.btn,
+  .panel form:has(#account_name) > .flex > .btn,
+  #account_users > li .btn {
+    min-inline-size: 44px;
+  }
+}
+
+
+.searches #nav {
+  align-items: center;
+}
+
+@media (max-width: 100ch) {
+  .searches .composer {
+    align-items: center;
+  }
+
+  .searches .composer > .btn,
+  .searches .composer > form {
+    margin-block: 0;
+  }
+
+  .searches .composer > .btn {
+    --btn-size: 44px;
+  }
+
+  .searches .composer > form .composer__input {
+    min-block-size: 44px;
+    padding: 3px;
+  }
+
+  .searches .composer .composer__input .btn {
+    --btn-size: 36px;
+
+    margin-block: 0;
+    margin-inline-end: 0;
+  }
+}
+
+
+.composer {
+  align-items: center;
+}
+
+.composer > .btn,
+#composer,
+.searches .composer > form {
+  margin-block: 0;
+}
+
+.composer > .btn {
+  --btn-size: 44px;
+
+  inline-size: 44px;
+  block-size: 44px;
+}
+
+.composer > .btn > img {
+  inline-size: 21px;
+  block-size: 21px;
+}
+
+:is(#composer, .searches .composer > form) .composer__input > .flex {
+  align-items: center;
+}
+
+:is(#composer, .searches .composer > form) .composer__input .btn {
+  --btn-size: 36px;
+
+  margin-block: 0;
+  margin-inline-end: 0;
+}
+
+@media (pointer: coarse) {
+  .composer > .btn {
+    --btn-size: 52px;
+
+    inline-size: 52px;
+    block-size: 52px;
+  }
+
+  :is(#composer, .searches .composer > form) .composer__input {
+    min-block-size: 52px;
+  }
+}
+
+.searches .composer > form,
+.searches .composer .searches__input {
+  min-inline-size: 0;
+}
+
+.searches .composer .searches__reset {
+  flex-shrink: 0;
+}
+
+.dialog[data-notifications-target="notAllowedNotice"] > .flex {
+  gap: 12px;
+}
+
+.dialog[data-notifications-target="notAllowedNotice"] > .flex > .btn--faux {
+  --btn-size: 40px;
+
+  inline-size: 40px;
+  block-size: 40px;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.dialog[data-notifications-target="notAllowedNotice"] > .flex > .btn--faux img {
+  inline-size: 32px;
+  block-size: 32px;
+}

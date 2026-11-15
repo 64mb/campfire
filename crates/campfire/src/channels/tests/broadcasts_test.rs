@@ -222,3 +222,24 @@ async fn broadcast_frames_use_active_support_json_escaping() {
         )
     );
 }
+
+#[tokio::test]
+async fn mobile_invalidations_cover_creates_edits_and_deletes() {
+    let app = start().await;
+    let mut kevin = app.connect("kevin").await;
+    let room = app.room("designers").await;
+    let message = app.message("second").await;
+    let channel = identifier(json!({"channel":"MobileRoomChannel","room_id":room.id}));
+    kevin.confirm(&channel).await;
+    let expected = json!({"type":"messages_changed","room_id":room.id,"message_id":message.id});
+    let (broadcasts, cloned_room, cloned_message) = (app.broadcasts.clone(), room.clone(), message.clone());
+    app.db.read(move |conn| broadcasts.message_create(conn, &cloned_room, &cloned_message, &FakePartials)).await.unwrap();
+    let frame: Value = serde_json::from_str(&kevin.next_text().await).unwrap();
+    assert_eq!(frame["message"], expected);
+    app.broadcasts.message_replace(&room, &message, &FakePartials);
+    let frame: Value = serde_json::from_str(&kevin.next_text().await).unwrap();
+    assert_eq!(frame["message"], expected);
+    app.broadcasts.message_remove(&room, &message);
+    let frame: Value = serde_json::from_str(&kevin.next_text().await).unwrap();
+    assert_eq!(frame["message"], expected);
+}

@@ -135,3 +135,33 @@ one load Chromium kept the toggle's tiles from an earlier raster. The winner fol
 speed, so a retry wasn't an independent sample. Before the screenshot, Chromium captures now
 promote the root to its own layer and back, giving each change 150ms to be drawn (`rasterAfresh`
 in `capture.ts`). That throws every tile away, so the pixels are a fresh raster of the final page.
+
+## Deliberate UI styling overlay
+
+The Rust-owned `crates/assets/overrides/z-ui-polish.css` deliberately changes colors, spacing,
+sidebar width, controls and the message composer. Page captures inject that exact stylesheet into
+reference pages before interactions. The `compare` command explicitly enables the overlay only on
+its expected target; standalone reference captures opt in with `--reference-ui-polish`. Actual Rust
+captures never receive it, even if their stylesheet is missing. An existing owned stylesheet link
+also prevents double styling on the reference target. The overlay follows
+full-page and Turbo navigation and reproduces `aria-current="page"` only on reference room-list
+targets matching the `current-room-id` metadata. Rust's own controller must produce its markers.
+
+Pixel comparison remains exact under the same styling on both servers. Normalization omits only
+the owned stylesheet link and its successful 200 network entry. Failed stylesheet requests,
+unrelated assets, room IDs, other accessibility attributes, live current-room markers, and all
+behavioral output still participate in comparison. No UI pixel region is suppressed. The reference
+overlay is a harness adaptation for this documented deliberate divergence, not a reference source
+change. Unit tests cover the narrow exclusions, reference-only injection and marker updates.
+
+The reference overlay also mirrors the deliberate 24-hour local-time controller change. Time and
+combined date/time targets use `hourCycle: "h23"` in the browser locale and timezone; date-only
+text stays unchanged, while titles use the same 24-hour combined formatter. Midnight is `00`,
+including in 12-hour locales. Updates follow target insertion and datetime changes, and avoid
+rewriting identical text or titles. Actual captures receive no harness time formatting, so their
+controller output remains checked against the reference overlay.
+
+The application logo deliberately links to Campfire home (`/`) in the same tab with the label
+`Campfire home`. Reference captures adapt only the exact old `app-logo` Once anchor. Server HTML
+normalizes that old anchor only on explicitly marked reference targets; actual server links and
+unrelated external links remain checked. The reference live overlay mirrors the internal link.

@@ -53,6 +53,7 @@ const { values: opts, positionals } = parseArgs({
     target: { type: "string" },
     name: { type: "string" },
     expected: { type: "string" },
+    "reference-ui-polish": { type: "boolean", default: false },
     actual: { type: "string" },
     "expected-name": { type: "string", default: "expected" },
     "actual-name": { type: "string", default: "actual" },
@@ -162,7 +163,7 @@ async function main() {
     case "capture": {
       if (!opts.target) fail("capture needs --target URL")
       const dir = outDir("capture")
-      const result = await run({ ...common(), targets: [{ name: opts.name ?? "capture", url: opts.target!, origin: opts.origin! }], outDir: dir, reset: resetHook() })
+      const result = await run({ ...common(), targets: [{ referenceUiPolish: opts["reference-ui-polish"], name: opts.name ?? "capture", url: opts.target!, origin: opts.origin! }], outDir: dir, reset: resetHook() })
       console.log(`artifacts: ${path.join(dir, opts.name ?? "capture")}`)
       return finish(result)
     }
@@ -171,7 +172,7 @@ async function main() {
       const result = await run({
         ...common(),
         targets: [
-          { name: opts["expected-name"]!, url: opts.expected!, origin: opts.origin! },
+          { referenceUiPolish: true, name: opts["expected-name"]!, url: opts.expected!, origin: opts.origin! },
           { name: opts["actual-name"]!, url: opts.actual!, origin: opts.origin! },
         ],
         outDir: outDir("compare"),

@@ -8,6 +8,11 @@ One `campfire` executable replaces Ruby, Puma, Redis, Resque and Thruster, with 
 for media. The Rails frontend ships with a few [port-owned overrides](crates/assets/OVERRIDES.md).
 The app includes TLS, HTTP/2, Web Push, bot webhooks, search and Action Cable-compatible WebSockets.
 
+The native [Android client](android/README.md) uses Kotlin and Jetpack Compose, supports Android
+15 and newer, and connects to this fork's [mobile JSON API](docs/android-api.md). Background
+[notification decisions](docs/android-notifications.md) and the [voice-room research](docs/voice-research.md)
+are documented separately. Voice is a planned extension of existing rooms, not implemented yet.
+
 ## Running it
 
 With [ONCE](https://github.com/basecamp/once), on a server with Docker:
@@ -85,6 +90,20 @@ against Rails. See [`parity/SCREENS.md`](parity/SCREENS.md) for coverage and mas
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for contributions, and [`SECURITY.md`](SECURITY.md) for security reports.
 
 ## Known differences
+
+- The web interface uses a neutral light/dark palette, a wider conversation area, a compact
+  sidebar, consistent controls and keyboard focus, current-room indicators, larger touch targets
+  reduced-motion support, rounded square avatars and 24-hour local times, implemented in port-owned assets
+
+- Native clients can use `/api/v1/session`, `/api/v1/me`, `/api/v1/rooms` and
+  `/api/v1/rooms/:room_id/messages` for JSON authentication, room lists, paginated history and
+  attachment uploads. These routes share web session cookies, login rate limits, CSRF checks and
+  room authorization. Native uploads remain successful when optional media analysis or preview
+  generation fails after persistence, so the saved message still broadcasts and remains downloadable.
+  Message retries with the same `client_message_id` are idempotent within the
+  author and room. `MobileRoomChannel` sends structured `messages_changed` invalidations for web,
+  bot and mobile creates, edits and deletes, and uses existing membership/session revocation
+
 
 The app keeps the Rails database, storage and current cookie formats compatible. Deliberate
 behavior changes and compatibility limits are listed below.

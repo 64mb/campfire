@@ -16,7 +16,7 @@ use crate::concerns::{self, Before, current_user};
 use crate::controllers::presenters::page::framed_page;
 
 /// `rate_limit to: 10, within: 3.minutes, only: :create`
-const RATE_LIMIT_TO: u64 = 10;
+pub(super) const RATE_LIMIT_TO: u64 = 10;
 const RATE_LIMIT_WITHIN: SignedDuration = SignedDuration::from_mins(3);
 
 const REJECTION: &str = "Too many requests or unauthorized.";
@@ -103,7 +103,7 @@ async fn rate_limit(c: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
-fn increment(key: &str, now: Timestamp) -> u64 {
+pub(super) fn increment(key: &str, now: Timestamp) -> u64 {
     let mut limits = RATE_LIMITS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     limits.retain(|_, (_, expires_at)| *expires_at > now);
     let entry = limits.entry(key.to_string()).or_insert((0, now + RATE_LIMIT_WITHIN));
