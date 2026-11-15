@@ -41,4 +41,16 @@
     <string name="error_response">Сервер вернул некорректный ответ</string>
     <string name="error_avatar_size">Слишком большой аватар</string>
     <string name="error_no_viewer">Нет приложения для открытия этого файла</string>
+    <string name="background_mode">Сообщения в фоне</string>
+    <string name="background_mode_hint">Постоянное уведомление, повышенный расход батареи</string>
+    <string name="background_title">Campfire</string>
+    <string name="background_connected">Получение уведомлений с сервера</string>
+    <string name="background_connecting">Подключение к вашему серверу…</string>
+    <string name="background_stop">Остановить</string>
+    <string name="background_channel">Фоновое подключение</string>
+    <string name="messages_channel">Сообщения</string>
+    <string name="new_message">Новое сообщение</string>
+    <string name="message_notification_title">%1$s · %2$s</string>
+    <string name="error_notifications_permission">Разрешите уведомления в настройках Android для фоновых сообщений</string>
+    <string name="error_background_start">Не удалось включить фоновый режим. Попробуйте снова, когда приложение открыто</string>
 </resources>

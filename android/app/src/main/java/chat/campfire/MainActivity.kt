@@ -1,6 +1,8 @@
 package chat.campfire
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -11,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,11 +30,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -47,10 +54,33 @@ import java.io.File
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    private var notificationRoom by mutableStateOf<Long?>(null)
+    private val uiApi = mutableStateOf<Api?>(null)
+    private val ownedClients = mutableSetOf<Api>()
+    private fun createClient(origin: String, store: SessionStore): Api = Api(origin, store).also { ownedClients.add(it) }
+    private fun releaseClient(client: Api) { client.deactivate(); ownedClients.remove(client) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) { Campfire() } }
+        BackgroundMode.initialize(this)
+        val store = SessionStore(this)
+        uiApi.value = store.load()?.let { Api(it.first, store, it.second).also { ownedClients.add(it) } }
+        notificationRoom = intent.getLongExtra(BackgroundMessagingService.ROOM_ID, -1).takeIf { it >= 0 }
+        setContent { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) { Campfire(uiApi, ::createClient, ::releaseClient, notificationRoom) { notificationRoom = null; intent.removeExtra(BackgroundMessagingService.ROOM_ID) } } }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationRoom = intent.getLongExtra(BackgroundMessagingService.ROOM_ID, -1).takeIf { it >= 0 }
+    }
+    override fun onDestroy() {
+        super.onDestroy()
+        ownedClients.toList().forEach(Api::deactivate)
+        ownedClients.clear()
+    }
+    override fun onResume() {
+        super.onResume()
+        if (BackgroundMode.enabled.value) runCatching { BackgroundMode.enable(this) }
     }
 }
 
@@ -65,10 +95,10 @@ private fun JSONObject.messages(): List<Message> = getJSONArray("messages").let 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Campfire() {
+fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStore) -> Api, releaseClient: (Api) -> Unit, requestedRoom: Long? = null, onRoomConsumed: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { SessionStore(context) }
-    var api by remember { mutableStateOf(store.load()?.let { Api(it.first, store, it.second) }) }
+    var api by clientState
     var server by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -89,6 +119,28 @@ fun Campfire() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val historyMutex = remember { Mutex() }
     val messageListState = key(room?.id) { rememberLazyListState() }
+    val backgroundEnabled by BackgroundMode.enabled.collectAsState()
+    val compositionClient = api
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && api != null) {
+            try { BackgroundMode.enable(context) } catch (failure: Exception) { error = localizedError(context, failure) }
+        } else if (!granted) error = context.getString(R.string.error_notifications_permission)
+    }
+    DisposableEffect(lifecycle, api, room?.id) {
+        fun updateVisibility() { BackgroundMode.visibleRoom = if (api != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) room?.id else null }
+        val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
+        lifecycle.addObserver(observer)
+        updateVisibility()
+        onDispose { lifecycle.removeObserver(observer); BackgroundMode.visibleRoom = null }
+    }
+    LaunchedEffect(requestedRoom, rooms, roomsLoading) {
+        if (requestedRoom != null && api != null && !roomsLoading) {
+            rooms.firstOrNull { it.id == requestedRoom }?.let { selected ->
+                if (room?.id != selected.id) { messages = emptyList(); before = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString(); historyLoading = true; room = selected }
+            }
+            onRoomConsumed()
+        }
+    }
     fun work(block: suspend () -> Unit) { if (busy) return; busy = true; error = null; scope.launch { try { block() } catch (e: Exception) { if (e is CancellationException) throw e; error = localizedError(context, e) } finally { busy = false } } }
     suspend fun loadRooms(client: Api) {
         val result = withContext(Dispatchers.IO) {
@@ -127,18 +179,24 @@ fun Campfire() {
     }
 
     LaunchedEffect(api) { currentUserId = null; api?.let { client -> roomsLoading = true; try { loadRooms(client) } catch (e: Exception) { if (e is CancellationException) throw e; error = localizedError(context, e) } finally { roomsLoading = false } } }
-    LaunchedEffect(api, room) {
-        val client = api ?: return@LaunchedEffect
+    LaunchedEffect(compositionClient, room) {
+        val client = compositionClient ?: return@LaunchedEffect
         val selected = room ?: return@LaunchedEffect
         messages = emptyList()
         before = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
         historyLoading = messages.isEmpty()
-        try { refresh(client, selected) } catch (e: Exception) { if (e is CancellationException) throw e; error = localizedError(context, e) } finally { historyLoading = false }
-        while (isActive) {
+        try { refresh(client, selected) } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (!client.isActive) return@repeatOnLifecycle
+            error = localizedError(context, e)
+        } finally { historyLoading = false }
+        while (isActive && client.isActive) {
             var socket: okhttp3.WebSocket? = null
             val events = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.CONFLATED)
             try {
+                currentCoroutineContext().ensureActive()
+                if (!client.isActive) return@repeatOnLifecycle
                 socket = client.socket(selected.id, { events.trySend(true) }, { events.trySend(false) })
                 for (alive in events) {
                     connected = alive
@@ -148,10 +206,15 @@ fun Campfire() {
                         error = null
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
+                        if (!client.isActive) return@repeatOnLifecycle
                         error = localizedError(context, e)
                         break
                     }
                 }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (!client.isActive) return@repeatOnLifecycle
+                error = localizedError(context, failure)
             } finally { connected = false; socket?.cancel(); events.close() }
             delay(3000)
         }
@@ -161,10 +224,17 @@ fun Campfire() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingUri = uri; pendingId = UUID.randomUUID().toString() }
     Scaffold(topBar = { TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Icon(painterResource(R.drawable.ic_campfire), contentDescription = null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(32.dp)); Column { Text(room?.name ?: context.getString(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis); if (room != null) Text(if (connected) context.getString(R.string.connected) else context.getString(R.string.reconnecting), style = MaterialTheme.typography.labelSmall) } } }, navigationIcon = {
         if (room != null) TextButton(enabled = !busy, onClick = { room = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() }) { ActionLabel(R.drawable.ic_back, context.getString(R.string.back)) }
-    }, actions = { Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) { if (room == null) LanguageMenu(enabled = !busy); if (api != null && room == null) TextButton(contentPadding = PaddingValues(0.dp), enabled = !busy, onClick = { work { val client = api!!; try { withContext(Dispatchers.IO) { client.request("/api/v1/session", method = "DELETE") } } finally { client.clearSession(); currentUserId = null; api = null; room = null; rooms = emptyList(); messages = emptyList(); draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() } } }) { ActionLabel(R.drawable.ic_logout, context.getString(R.string.sign_out), iconAfter = true) } } }) }) { padding ->
+    }, actions = { Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) { if (room == null) LanguageMenu(enabled = !busy); if (api != null && room == null) TextButton(contentPadding = PaddingValues(0.dp), enabled = !busy, onClick = { work { BackgroundMode.disable(context); val client = api!!; try { withContext(Dispatchers.IO) { client.request("/api/v1/session", method = "DELETE") } } finally { client.clearSession(); releaseClient(client); currentUserId = null; api = null; room = null; rooms = emptyList(); messages = emptyList(); draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() } } }) { ActionLabel(R.drawable.ic_logout, context.getString(R.string.sign_out), iconAfter = true) } } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth().height(4.dp)) { if (busy || historyLoading || roomsLoading) LinearProgressIndicator(Modifier.fillMaxSize()) }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error); TextButton(enabled = !busy, onClick = { error = null }) { ActionLabel(R.drawable.ic_close, context.getString(R.string.dismiss)) } }
+            error?.let { message ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f))) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        IconButton(enabled = !busy, onClick = { error = null }) { Icon(painterResource(R.drawable.ic_close), contentDescription = context.getString(R.string.dismiss)) }
+                    }
+                }
+            }
             if (api == null) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(context.getString(R.string.welcome), style = MaterialTheme.typography.headlineMedium)
@@ -173,13 +243,25 @@ fun Campfire() {
                 OutlinedTextField(email, { email = it }, enabled = !busy, label = { Text(context.getString(R.string.email)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(password, { password = it }, enabled = !busy, label = { Text(context.getString(R.string.password)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 Button(enabled = !busy && password.isNotBlank() && email.isNotBlank(), onClick = { work {
-                    val client = Api(Api.normalize(server), store)
-                    withContext(Dispatchers.IO) { client.json("/api/v1/session", JSONObject().put("email_address", email.trim()).put("password", password)) }
+                    val client = createClient(Api.normalize(server), store)
+                    try { withContext(Dispatchers.IO) { client.json("/api/v1/session", JSONObject().put("email_address", email.trim()).put("password", password)) } }
+                    catch (failure: Exception) { releaseClient(client); throw failure }
                     password = ""; roomsLoading = true; api = client
                 } }, modifier = Modifier.fillMaxWidth()) { ActionLabel(R.drawable.ic_login, context.getString(R.string.sign_in)) }
             }
             } else if (room == null) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text(context.getString(R.string.rooms), style = MaterialTheme.typography.headlineMedium); TextButton(contentPadding = PaddingValues(0.dp), enabled = !busy, onClick = { work { loadRooms(api!!) } }) { ActionLabel(R.drawable.ic_refresh, context.getString(R.string.refresh), iconAfter = true) } }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(context.getString(R.string.background_mode))
+                        Text(context.getString(R.string.background_mode_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(modifier = Modifier.semantics { contentDescription = context.getString(R.string.background_mode) }, checked = backgroundEnabled, enabled = !busy, onCheckedChange = { checked ->
+                        if (!checked) BackgroundMode.disable(context)
+                        else if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else try { BackgroundMode.enable(context) } catch (failure: Exception) { error = localizedError(context, failure) }
+                    })
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(rooms, key = { it.id }) { item ->
                     ElevatedCard(enabled = !busy, onClick = { messages = emptyList(); before = null; historyLoading = true; room = item }, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -205,13 +287,15 @@ fun Campfire() {
                                     if (own) UserAvatar(api!!, message.author, message.avatarUrl)
                                 }
                                 if (message.text.isNotEmpty() && message.text != message.attachment?.filename) androidx.compose.foundation.text.selection.SelectionContainer { Text(message.text) }
-                                message.attachment?.let { attachment -> TextButton(enabled = !busy, contentPadding = PaddingValues(0.dp), modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 48.dp).align(if (own) Alignment.End else Alignment.Start), onClick = { work {
-                                    val directory = File(context.cacheDir, "downloads").apply { mkdirs() }
-                                    val file = File(directory, UUID.randomUUID().toString() + "-" + attachment.filename.substringAfterLast('/').substringAfterLast('\\').take(180))
-                                    withContext(Dispatchers.IO) { api!!.download(attachment.url, file) }
-                                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.files", file), attachment.contentType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_attachment)))
-                                } }) { ActionLabel(R.drawable.ic_file, attachment.filename) } }
+                                message.attachment?.let { attachment ->
+                                    MessageAttachment(api!!, attachment, enabled = !busy, modifier = Modifier.align(if (own) Alignment.End else Alignment.Start), onOpenFile = { work {
+                                        val directory = File(context.cacheDir, "downloads").apply { mkdirs() }
+                                        val file = File(directory, UUID.randomUUID().toString() + "-" + attachment.filename.substringAfterLast('/').substringAfterLast('\\').take(180))
+                                        withContext(Dispatchers.IO) { api!!.download(attachment.url, file) }
+                                        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.files", file), attachment.contentType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_attachment)))
+                                    } })
+                                }
                                 Text(remember(message.time) { messageTimestamp(message.time).ifEmpty { context.getString(R.string.time_unavailable) } }, modifier = Modifier.align(if (own) Alignment.End else Alignment.Start), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -260,7 +344,7 @@ fun Campfire() {
 }
 
 @Composable
-private fun ActionLabel(icon: Int, label: String, modifier: Modifier = Modifier, iconAfter: Boolean = false) {
+internal fun ActionLabel(icon: Int, label: String, modifier: Modifier = Modifier, iconAfter: Boolean = false) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!iconAfter) Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
         Text(label)

@@ -41,4 +41,16 @@
     <string name="error_response">The server returned an invalid response</string>
     <string name="error_avatar_size">The avatar is too large</string>
     <string name="error_no_viewer">No application can open this file</string>
+    <string name="background_mode">Background messages</string>
+    <string name="background_mode_hint">Persistent notification, increased battery use</string>
+    <string name="background_title">Campfire</string>
+    <string name="background_connected">Receiving notifications from server</string>
+    <string name="background_connecting">Connecting to your server…</string>
+    <string name="background_stop">Stop</string>
+    <string name="background_channel">Background connection</string>
+    <string name="messages_channel">Messages</string>
+    <string name="new_message">New message</string>
+    <string name="message_notification_title">%1$s · %2$s</string>
+    <string name="error_notifications_permission">Allow notifications in Android settings to use background messages</string>
+    <string name="error_background_start">Could not start background mode. Try again while the app is open</string>
 </resources>

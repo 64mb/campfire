@@ -46,8 +46,12 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
     private val base = origin.toHttpUrl()
     private var cookies = initialCookies
     private var active = true
+    internal val isActive: Boolean get() = synchronized(this) { active }
     internal val avatarCache = AvatarCache()
-    @Synchronized fun clearSession() { active = false; cookies = emptyList(); avatarCache.clear(); store.clear() }
+    internal val imagePreviewCache = ImagePreviewCache()
+    internal val imagePreviewLimiter = kotlinx.coroutines.sync.Semaphore(1)
+    @Synchronized fun deactivate() { active = false; cookies = emptyList(); avatarCache.clear(); imagePreviewCache.clear(); client.dispatcher.cancelAll(); client.connectionPool.evictAll() }
+    @Synchronized fun clearSession() { deactivate(); store.clear() }
     private fun sameOrigin(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port
     private val client = OkHttpClient.Builder().pingInterval(25, java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).cookieJar(object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(this@Api) { if (active && sameOrigin(url)) cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) } else emptyList() }
@@ -88,7 +92,10 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
         throw ApiFailure(R.string.error_redirect_limit)
     }
 
-    suspend fun avatarBytes(path: String): ByteArray {
+    suspend fun avatarBytes(path: String): ByteArray = imageBytes(path, 2 * 1024 * 1024)
+
+    internal suspend fun imageBytes(path: String, maxBytes: Int): ByteArray {
+        require(maxBytes in 1..20 * 1024 * 1024)
         var url = base.resolve(path) ?: throw ApiFailure(R.string.error_url)
         repeat(6) {
             if (!sameOrigin(url)) throw ApiFailure(R.string.error_origin)
@@ -105,14 +112,14 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
                                 } else {
                                     if (!it.isSuccessful) throw ApiFailure(R.string.error_download)
                                     val body = it.body ?: throw ApiFailure(R.string.error_download)
-                                    if (body.contentLength() > 2 * 1024 * 1024) throw ApiFailure(R.string.error_avatar_size)
+                                    if (body.contentLength() > maxBytes) throw ApiFailure(R.string.error_avatar_size)
                                     val output = java.io.ByteArrayOutputStream()
                                     body.byteStream().use { input ->
                                         val buffer = ByteArray(8192)
                                         while (true) {
                                             val count = input.read(buffer)
                                             if (count < 0) break
-                                            if (output.size() + count > 2 * 1024 * 1024) throw ApiFailure(R.string.error_avatar_size)
+                                            if (output.size() + count > maxBytes) throw ApiFailure(R.string.error_avatar_size)
                                             output.write(buffer, 0, count)
                                         }
                                     }
@@ -130,22 +137,34 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
         throw ApiFailure(R.string.error_redirect_limit)
     }
 
-    private fun builder(url: HttpUrl) = Request.Builder().url(url).header("Origin", origin).header("Sec-Fetch-Site", "same-origin")
-    fun socket(room: Long, changed: () -> Unit, disconnected: () -> Unit): WebSocket {
-        val identifier = JSONObject().put("channel", "MobileRoomChannel").put("room_id", room).toString()
+    private fun builder(url: HttpUrl): Request.Builder {
+        synchronized(this) { if (!active) throw ApiFailure(R.string.error_session) }
+        return Request.Builder().url(url).header("Origin", origin).header("Sec-Fetch-Site", "same-origin")
+    }
+    fun socket(room: Long, changed: () -> Unit, disconnected: () -> Unit): WebSocket = socketRooms(listOf(room), { changed() }, disconnected)
+
+    internal fun socketRooms(rooms: List<Long>, changed: (Long) -> Unit, disconnected: () -> Unit): WebSocket {
         return client.newWebSocket(builder(base.resolve("/cable")!!).header("Sec-WebSocket-Protocol", "actioncable-v1-json").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(JSONObject().put("command", "subscribe").put("identifier", identifier).toString())
+                rooms.forEach { room ->
+                    val identifier = JSONObject().put("channel", "MobileRoomChannel").put("room_id", room).toString()
+                    webSocket.send(JSONObject().put("command", "subscribe").put("identifier", identifier).toString())
+                }
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val json = runCatching { JSONObject(text) }.getOrNull() ?: return
                 if (json.optString("type") in listOf("reject_subscription", "disconnect")) { webSocket.cancel(); disconnected(); return }
-                if (json.optJSONObject("message")?.optString("type") == "messages_changed" || json.optString("type") == "confirm_subscription") changed()
+                val message = json.optJSONObject("message")
+                if (message?.optString("type") == "messages_changed") changed(message.optLong("room_id"))
+                if (json.optString("type") == "confirm_subscription") {
+                    runCatching { JSONObject(json.getString("identifier")).getLong("room_id") }.getOrNull()?.let(changed)
+                }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = disconnected()
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = disconnected()
         })
     }
+
     companion object {
         fun normalize(value: String): String {
             val url = value.trim().toHttpUrl()

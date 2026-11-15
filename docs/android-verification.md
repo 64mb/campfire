@@ -8,8 +8,9 @@ credentials were used.
 
 - Kotlin and Jetpack Compose, minSdk 35, HTTPS-only release configuration
 - `assembleDebug`, `assembleRelease`, `testDebugUnitTest`, `testReleaseUnitTest` and `lintDebug`
-- Six unit tests per build variant cover URL origin validation, Unicode avatar initials,
-  consecutive-author grouping and forced local 24-hour time formatting
+- Eleven unit tests per build variant cover URL origin validation, Unicode avatar initials,
+  consecutive-author grouping, forced local 24-hour time formatting, login error classification,
+  raster-image preview MIME handling and background notification filtering
 - Physical-device checks: login, restored session, room list, paginated message interface,
   outgoing messages, incoming WebSocket events, uploaded file and byte-identical download
 - A temporarily suspended local server produced the reconnecting state; resuming the same server
@@ -18,14 +19,18 @@ credentials were used.
   background, author grouping, image avatars and initials fallback
 - Physical-device language switching checked English, Russian and the system default through
   Android LocaleManager, without additional localization libraries
+- Physical-device follow-up checks verified inline JPEG preview and in-app modal open/close,
+  foreground-service startup and incoming notifications while the app is backgrounded,
+  notification-to-room navigation followed by a successful send and incoming WebSocket message,
+  visible-room notification suppression and the notification stop action
 - Screenshots checked the adaptive launcher icon, rounded square avatars, room avatars, compact
   inline composer, file row and long room
   names. Downloads use the Android chooser rather than opening untrusted content inside a WebView
 
-The optimized release APK is 2,358,862 bytes (approximately 2.36 MB). This is the unsigned APK file size, not installed
+The optimized release APK is approximately 2.43 MB including an internal-test signature. This is APK file size, not installed
 size or Play download size. The device test build uses the development key. Production signing
-credentials are not committed. Background notifications are a documented future integration,
-not an implemented guarantee. See [Android behavior and limits](../android/README.md) and
+credentials are not committed. Optional foreground-service reception is implemented without Google services. It requires
+notification permission, keeps an ongoing notification and remains subject to Android power management. See [Android behavior and limits](../android/README.md) and
 [notification decisions](android-notifications.md).
 
 ## Server
@@ -60,7 +65,9 @@ parity run. Production deployment and login against a user's server are not cove
 
 Independent reviews by separate agents using gpt-6.1-sol with medium reasoning found issues in
 post-save attachment delivery, empty upload validation and Android action concurrency. These were
-fixed, regression-tested where applicable, and reviewed again. Final UI follow-ups were also reviewed.
+fixed, regression-tested where applicable, and reviewed again. Final UI follow-ups were also reviewed. Device testing exposed a Compose-disposal API lifetime
+bug during notification navigation; UI API ownership moved to the Activity and the complete
+notification-open/send/receive scenario passed again without errors.
 
 ## Scope decisions
 
