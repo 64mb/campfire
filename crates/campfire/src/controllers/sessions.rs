@@ -76,7 +76,7 @@ async fn render_rejection(c: &mut Ctx, status: StatusCode) -> Result {
 async fn render_new(c: &mut Ctx, status: StatusCode) -> Result {
     c.respond_to(&[&format::HTML])?;
     let email_address = c.param_str("email_address").map(str::to_string);
-    let help_contact = c.app().read(presenters::accounts::help_contact).await?;
+    let help_contact = if c.app().config.show_admin_contact { c.app().read(presenters::accounts::help_contact).await? } else { None };
     framed_page!(c, status, |ctx| sessions::New { ctx, email_address: email_address.clone(), help_contact: help_contact.clone() }).await
 }
 

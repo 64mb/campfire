@@ -708,3 +708,52 @@ async fn proxied_blobs_write_odd_dispositions_as_puma_does() {
 }
 
 mod response_cache;
+
+#[tokio::test]
+async fn public_pages_respect_admin_contact_privacy() {
+    for show in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let config = Config::from_lookup(|name| match name {
+            "SECRET_KEY_BASE" => Some("privacy-test-secret".into()),
+            "DISABLE_SSL" => Some("true".into()),
+            "CAMPFIRE_STORAGE_PATH" => Some(root.clone()),
+            "CAMPFIRE_SHOW_ADMIN_CONTACT" => Some(show.to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let test = boot(config).await.unwrap();
+        let join_code = test
+            .app
+            .write(|tx| {
+                let account = campfire_db::Account::create(tx, "Privacy test")?;
+                campfire_db::User::create(
+                    tx,
+                    campfire_db::NewUser {
+                        name: "Private administrator".into(),
+                        email_address: Some("admin@example.test".into()),
+                        role: campfire_db::Role::Administrator,
+                        ..Default::default()
+                    },
+                )?;
+                Ok(account.join_code)
+            })
+            .await
+            .unwrap();
+        for path in ["/session/new".to_string(), format!("/join/{join_code}")] {
+            let request = Request::get(&path)
+                .header(header::HOST, "campfire.test")
+                .header(header::USER_AGENT, "Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36")
+                .body(Body::empty())
+                .unwrap();
+            let reply = send(&test.router, request).await;
+            assert_eq!(reply.status, StatusCode::OK, "{path}");
+            let html = reply.text();
+            assert_eq!(html.contains("admin@example.test"), show, "{path}");
+            assert_eq!(html.contains("Private administrator"), show, "{path}");
+            assert_eq!(html.contains("mailto:"), show, "{path}");
+            assert!(html.contains("<form"), "{path}");
+            assert!(html.contains("type=\"password\""), "{path}");
+        }
+    }
+}

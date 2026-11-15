@@ -39,6 +39,8 @@ use anyhow::{Context, bail};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub secret_key_base: String,
+    /// whether public pages show the administrator contact
+    pub show_admin_contact: bool,
     pub vapid_public_key: Option<String>,
     pub vapid_private_key: Option<String>,
     /// `VAPID_SUBJECT`, or a default (see the module docs).
@@ -127,6 +129,10 @@ impl Config {
 
         Ok(Self {
             secret_key_base,
+            show_admin_contact: match get("CAMPFIRE_SHOW_ADMIN_CONTACT") {
+                None => true,
+                Some(value) => value.parse::<bool>().context("CAMPFIRE_SHOW_ADMIN_CONTACT must be true or false")?,
+            },
             vapid_public_key: present("VAPID_PUBLIC_KEY"),
             vapid_private_key: present("VAPID_PRIVATE_KEY"),
             vapid_subject: present("VAPID_SUBJECT").unwrap_or_else(|| default_vapid_subject(present("TLS_DOMAIN"))),
@@ -177,6 +183,7 @@ mod tests {
     #[test]
     fn production_defaults() {
         let config = config(&[("SECRET_KEY_BASE", "abc")]).unwrap();
+        assert!(config.show_admin_contact);
         assert!(!config.disable_ssl);
         assert_eq!(config.app_version, "0");
         assert_eq!(config.git_revision, None);
@@ -185,6 +192,17 @@ mod tests {
         assert_eq!(config.storage.backup_file(), PathBuf::from("storage/backups/production.sqlite3"));
         assert_eq!(config.fragment_cache_bytes, 32 * 1024 * 1024);
         assert_eq!(config.response_cache_bytes, 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn admin_contact_requires_an_explicit_boolean() {
+        for (value, expected) in [("true", true), ("false", false)] {
+            assert_eq!(config(&[("SECRET_KEY_BASE", "abc"), ("CAMPFIRE_SHOW_ADMIN_CONTACT", value)]).unwrap().show_admin_contact, expected);
+        }
+        for value in ["", " ", "0", "1", "False", "invalid"] {
+            let error = config(&[("SECRET_KEY_BASE", "abc"), ("CAMPFIRE_SHOW_ADMIN_CONTACT", value)]).unwrap_err();
+            assert!(error.to_string().contains("CAMPFIRE_SHOW_ADMIN_CONTACT"));
+        }
     }
 
     #[test]
