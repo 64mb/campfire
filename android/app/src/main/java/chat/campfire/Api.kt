@@ -62,7 +62,7 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
         if (!sameOrigin(url)) throw ApiFailure(R.string.error_origin)
         return client.newCall(builder(url).method(method, body).build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiFailure(if (response.code == 401) R.string.error_session else R.string.error_server, if (response.code == 401) null else response.code)
+            if (!response.isSuccessful) throw responseFailure(response.code, method, url.encodedPath)
             text
         }
     }

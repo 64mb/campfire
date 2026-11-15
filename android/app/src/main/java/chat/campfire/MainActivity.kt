@@ -174,7 +174,7 @@ fun Campfire() {
                 OutlinedTextField(password, { password = it }, enabled = !busy, label = { Text(context.getString(R.string.password)) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 Button(enabled = !busy && password.isNotBlank() && email.isNotBlank(), onClick = { work {
                     val client = Api(Api.normalize(server), store)
-                    withContext(Dispatchers.IO) { client.json("/api/v1/session", JSONObject().put("email_address", email).put("password", password)) }
+                    withContext(Dispatchers.IO) { client.json("/api/v1/session", JSONObject().put("email_address", email.trim()).put("password", password)) }
                     password = ""; roomsLoading = true; api = client
                 } }, modifier = Modifier.fillMaxWidth()) { ActionLabel(R.drawable.ic_login, context.getString(R.string.sign_in)) }
             }

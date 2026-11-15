@@ -29,6 +29,7 @@
     <string name="time_unavailable">Time unavailable</string>
     <string name="error_request">Request failed. Please try again</string>
     <string name="error_network">Connection failed. Check your network and server</string>
+    <string name="error_credentials">Invalid email address or password</string>
     <string name="error_session">Session expired. Sign out and sign in again</string>
     <string name="error_server">Server returned an error (%1$d)</string>
     <string name="error_origin">The file must use the same server origin</string>

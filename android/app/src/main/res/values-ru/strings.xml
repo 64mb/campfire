@@ -29,6 +29,7 @@
     <string name="time_unavailable">Время недоступно</string>
     <string name="error_request">Не удалось выполнить запрос. Попробуйте еще раз</string>
     <string name="error_network">Нет соединения. Проверьте сеть и сервер</string>
+    <string name="error_credentials">Неверная почта или пароль</string>
     <string name="error_session">Сессия истекла. Выйдите и войдите снова</string>
     <string name="error_server">Ошибка сервера (%1$d)</string>
     <string name="error_origin">Файл должен находиться на том же сервере</string>
