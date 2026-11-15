@@ -24,7 +24,7 @@ pub async fn new(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default().require_unauthenticated_access()).await?;
     let account = verify_join_code(c).await?;
     c.respond_to(&[&format::HTML])?;
-    let help_contact = c.app().read(presenters::accounts::help_contact).await?;
+    let help_contact = if c.app().config.show_admin_contact { c.app().read(presenters::accounts::help_contact).await? } else { None };
     let join_code = account.join_code;
     framed_page!(c, StatusCode::OK, |ctx| users::New { ctx, join_code: join_code.clone(), help_contact: help_contact.clone() }).await
 }

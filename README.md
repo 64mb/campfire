@@ -39,6 +39,8 @@ docker run -d -p 80:80 -p 443:443 \
 - The app listener on `TARGET_PORT` (3000) binds loopback. `TARGET_BIND` overrides this; that listener
   trusts `X-Forwarded-*` from whoever reaches it. Other settings are in
   [`config.rs`](crates/campfire/src/config.rs).
+- `CAMPFIRE_SHOW_ADMIN_CONTACT=false` hides the administrator name and email on sign-in and
+  invitation pages. The default is `true`; only `true` and `false` are accepted.
 - Images support amd64 and arm64. `:latest` and version tags track
   [releases](https://github.com/basecamp/once-campfire-rust/releases); `:main` tracks the main branch.
 
