@@ -28,20 +28,21 @@
 
 ARG RUST_VERSION=1.98.1
 ARG DEBIAN_RELEASE=trixie
+ARG DEBIAN_MEDIA_SNAPSHOT=20260901T000000Z
 ARG LIBVIPS_VERSION=8.16.1-1+deb13u1
 ARG LIBVIPS_DSC_SHA256=60205e00d061b9d8072938e04899f2ca2fdac0513068e561d33f7c87fae1ae2e
 ARG FFMPEG_VERSION=7:7.1.5-0+deb13u1
 ARG FFMPEG_DSC_SHA256=9ed2ed34cbe7f056eeebbe9045c5e2d15e41b5b053fe7c8ba6979a0b6fb081ce
 
 
-# Toolchain and Debian -dev packages for libvips, ffmpeg and the Rust build, with deb-src enabled so
-# `apt-get source` can fetch the exact Debian sources (the .dsc checksums pin them; dpkg-source
-# verifies the tarballs against the .dsc).
+# Toolchain and Debian -dev packages for libvips, ffmpeg and the Rust build.
+# Debian Snapshot keeps the pinned media sources available after trixie updates,
+# and dpkg-source verifies the tarballs against the checksum-pinned .dsc files.
 FROM docker.io/library/rust:${RUST_VERSION}-${DEBIAN_RELEASE} AS media-base
-RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && \
-    apt-get update -qq && \
+ARG DEBIAN_MEDIA_SNAPSHOT
+RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
-      cmake dpkg-dev meson ninja-build nasm \
+      cmake curl dpkg-dev meson ninja-build nasm \
       libglib2.0-dev libexpat1-dev zlib1g-dev libjpeg62-turbo-dev libspng-dev libpng-dev \
       libwebp-dev libtiff-dev libheif-dev libexif-dev liblcms2-dev libcgif-dev libimagequant-dev \
       libhwy-dev libdav1d-dev libbz2-dev liblzma-dev
@@ -53,8 +54,13 @@ WORKDIR /usr/src
 FROM media-base AS vips
 ARG LIBVIPS_VERSION
 ARG LIBVIPS_DSC_SHA256
-RUN apt-get source -qq vips=${LIBVIPS_VERSION} && \
-    echo "${LIBVIPS_DSC_SHA256}  vips_${LIBVIPS_VERSION}.dsc" | sha256sum -c - && \
+RUN archive="https://snapshot.debian.org/archive/debian/${DEBIAN_MEDIA_SNAPSHOT}/pool/main/v/vips" && \
+    dsc="vips_${LIBVIPS_VERSION}.dsc" && \
+    curl --fail-early -fsSL --retry 3 -O "${archive}/${dsc}" && \
+    echo "${LIBVIPS_DSC_SHA256}  ${dsc}" | sha256sum -c - && \
+    curl --fail-early -fsSL --retry 3 -O "${archive}/vips_${LIBVIPS_VERSION%-*}.orig.tar.gz" \
+                       -O "${archive}/vips_${LIBVIPS_VERSION}.debian.tar.xz" && \
+    dpkg-source -x "${dsc}" && \
     cd vips-${LIBVIPS_VERSION%-*} && \
     eval "$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --export=sh)" && \
     meson setup build --buildtype=plain --wrap-mode=nodownload --prefix=/opt/vips --libdir=lib \
@@ -71,9 +77,15 @@ RUN apt-get source -qq vips=${LIBVIPS_VERSION} && \
 FROM media-base AS ffmpeg
 ARG FFMPEG_VERSION
 ARG FFMPEG_DSC_SHA256
-RUN apt-get source -qq ffmpeg=${FFMPEG_VERSION} && \
-    upstream=${FFMPEG_VERSION#*:} && upstream=${upstream%-*} && revision=${FFMPEG_VERSION##*-} && \
-    echo "${FFMPEG_DSC_SHA256}  ffmpeg_${FFMPEG_VERSION#*:}.dsc" | sha256sum -c - && \
+RUN archive="https://snapshot.debian.org/archive/debian/${DEBIAN_MEDIA_SNAPSHOT}/pool/main/f/ffmpeg" && \
+    version=${FFMPEG_VERSION#*:} && upstream=${version%-*} && revision=${version##*-} && \
+    dsc="ffmpeg_${version}.dsc" && \
+    curl --fail-early -fsSL --retry 3 -O "${archive}/${dsc}" && \
+    echo "${FFMPEG_DSC_SHA256}  ${dsc}" | sha256sum -c - && \
+    curl --fail-early -fsSL --retry 3 -O "${archive}/ffmpeg_${upstream}.orig.tar.xz" \
+                       -O "${archive}/ffmpeg_${upstream}.orig.tar.xz.asc" \
+                       -O "${archive}/ffmpeg_${version}.debian.tar.xz" && \
+    dpkg-source -x "${dsc}" && \
     cd ffmpeg-${upstream} && \
     ./configure --prefix=/opt/ffmpeg --extra-version="${revision}" --toolchain=hardened \
       --enable-shared --disable-static --disable-doc --disable-ffplay --disable-avdevice \
