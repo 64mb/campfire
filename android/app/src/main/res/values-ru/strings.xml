@@ -53,4 +53,12 @@
     <string name="message_notification_title">%1$s · %2$s</string>
     <string name="error_notifications_permission">Разрешите уведомления в настройках Android для фоновых сообщений</string>
     <string name="error_background_start">Не удалось включить фоновый режим. Попробуйте снова, когда приложение открыто</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_available">Доступен Campfire %1$s</string>
+    <string name="update_description">Скачайте обновление с GitHub и подтвердите установку в Android.</string>
+    <string name="update_install">Скачать и установить</string>
+    <string name="update_downloading">Загрузка…</string>
+    <string name="update_permission">Разрешите Campfire устанавливать обновления, затем вернитесь и повторите попытку.</string>
+    <string name="update_current">Установлена актуальная версия Campfire.</string>
+    <string name="update_failed">Не удалось обновить Campfire. Попробуйте позже.</string>
 </resources>

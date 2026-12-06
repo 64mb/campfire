@@ -53,4 +53,12 @@
     <string name="message_notification_title">%1$s · %2$s</string>
     <string name="error_notifications_permission">Allow notifications in Android settings to use background messages</string>
     <string name="error_background_start">Could not start background mode. Try again while the app is open</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_available">Campfire %1$s is available</string>
+    <string name="update_description">Download the update from GitHub and confirm the installation in Android.</string>
+    <string name="update_install">Download and install</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_permission">Allow Campfire to install updates, then return and try again.</string>
+    <string name="update_current">Campfire is up to date.</string>
+    <string name="update_failed">Could not update Campfire. Try again later.</string>
 </resources>

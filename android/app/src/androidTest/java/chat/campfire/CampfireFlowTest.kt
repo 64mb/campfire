@@ -1,0 +1,301 @@
+package chat.campfire
+
+import android.Manifest
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.Instrumentation.ActivityResult
+import android.content.Context
+import android.content.Intent
+import android.view.WindowManager
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.intent.rule.IntentsRule
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import java.io.File
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+class CampfireFlowTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule val intents = IntentsRule()
+    @get:Rule val permission = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val manager get() = context.getSystemService(NotificationManager::class.java)
+    private lateinit var server: TestCampfireServer
+    private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var activityContext: MainActivity
+    private lateinit var activityLaunchIntent: Intent
+
+    @Before fun start() {
+        instrumentation.runOnMainSync { BackgroundMode.disable(context) }
+        SessionStore(context).clear()
+        context.getSharedPreferences("message_cursors", Context.MODE_PRIVATE).edit().clear().commit()
+        server = TestCampfireServer()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity {
+            activityContext = it
+            activityLaunchIntent = it.intent
+            it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    @After fun stop() {
+        try {
+            if (::scenario.isInitialized) {
+                if (::activityLaunchIntent.isInitialized) {
+                    // restore [activityLaunchIntent] so [ActivityScenario] recognizes lifecycle events after notification navigation
+                    instrumentation.runOnMainSync { activityContext.intent = activityLaunchIntent }
+                }
+                scenario.close()
+            }
+        } finally {
+            try {
+                instrumentation.runOnMainSync { BackgroundMode.disable(context) }
+                SessionStore(context).clear()
+            } finally {
+                if (::server.isInitialized) server.close()
+            }
+        }
+    }
+
+    @Test fun loginRoomNavigationPaginationFailedSendRetryAndSignOut() {
+        server.confirmSubscriptions.set(false)
+        text(R.string.sign_in).assertIsDisplayed().assertIsNotEnabled()
+        fillSignIn("wrong password")
+        text(R.string.sign_in).performClick()
+        waitForText(activityContext.getString(R.string.error_credentials))
+        description(R.string.dismiss).performClick()
+
+        field(R.string.password).performTextReplacement("password")
+        closeSoftKeyboard()
+        text(R.string.sign_in).performClick()
+        waitForText("General")
+        assertEquals("wrong password", server.signIns.awaitItem().getString("password"))
+        assertEquals("reader@example.test", server.signIns.awaitItem().getString("email_address"))
+
+        text(R.string.refresh).performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("General") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("General").performClick()
+        waitForText("Latest from General")
+        scrollToText(activityContext.getString(R.string.load_older)).performClick()
+        waitForText("Older from General")
+
+        val draft = "Test send and retry"
+        field(R.string.message).performTextInput(draft)
+        closeSoftKeyboard()
+        server.failNextMessage.set(true)
+        description(R.string.send_message).performClick()
+        waitForText(activityContext.getString(R.string.error_server, 500))
+        field(R.string.message).assertTextContains(draft)
+        val failed = JSONObject(server.submissions.awaitItem().body.readUtf8())
+        assertEquals(draft, failed.getString("body"))
+        description(R.string.send_message).performClick()
+        compose.onNode(hasText(draft) and !hasSetTextAction()).waitForDisplay()
+        val retried = JSONObject(server.submissions.awaitItem().body.readUtf8())
+        assertEquals(failed.getString("client_message_id"), retried.getString("client_message_id"))
+        assertEquals(draft, retried.getString("body"))
+        description(R.string.send_message).assertIsNotEnabled()
+
+        field(R.string.message).performTextInput("unsent draft")
+        closeSoftKeyboard()
+        text(R.string.back).performClick()
+        waitForText("Projects")
+        scrollToText("Projects").performClick()
+        waitForText("Latest from Projects")
+        compose.onNodeWithText(draft).assertDoesNotExist()
+        compose.onNodeWithText("unsent draft").assertDoesNotExist()
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitForText("General")
+        text(R.string.sign_out).performClick()
+        text(R.string.sign_in).waitForDisplay()
+        assertEquals("DELETE", server.signOuts.awaitItem().method)
+        assertNull(SessionStore(context).load())
+    }
+
+    @Test fun filePickerRemovalMultipartUploadAndDownloadChooser() {
+        beginSignedIn()
+        compose.onNodeWithText("General").performClick()
+        waitForText("agenda.txt")
+
+        val downloads = File(context.cacheDir, "downloads").apply { mkdirs() }
+        val upload = File(downloads, "test-upload.txt").apply { writeText("Upload contents") }
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", upload)
+            Intents.intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+                .respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(uri)))
+            description(R.string.attach_file).performClick()
+            text(R.string.attachment_selected).waitForDisplay()
+            text(R.string.remove_attachment).performClick()
+            text(R.string.attachment_selected).assertDoesNotExist()
+            description(R.string.send_message).assertIsNotEnabled()
+
+            description(R.string.attach_file).performClick()
+            text(R.string.attachment_selected).waitForDisplay()
+            description(R.string.send_message).performClick()
+            val request = server.submissions.awaitItem()
+            assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data;"))
+            val body = request.body.readUtf8()
+            assertTrue(body.contains("name=\"client_message_id\""))
+            assertTrue(body.contains("name=\"attachment\"; filename=\"test-upload.txt\""))
+            assertTrue(body.contains("Upload contents"))
+            waitForText("test-upload.txt")
+            text(R.string.attachment_selected).assertDoesNotExist()
+
+            Intents.intending(hasAction(Intent.ACTION_CHOOSER)).respondWith(ActivityResult(Activity.RESULT_CANCELED, null))
+            val agenda = hasText("agenda.txt") and isEnabled()
+            compose.waitUntil(10_000) { compose.onAllNodes(agenda).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(agenda).performClick()
+            assertEquals(server.sessionCookie, server.downloadedFiles.awaitItem().getHeader("Cookie"))
+            compose.waitUntil(10_000) { Intents.getIntents().any { it.action == Intent.ACTION_CHOOSER } }
+            val chooser = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
+            val viewer = checkNotNull(IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java))
+            assertEquals(Intent.ACTION_VIEW, viewer.action)
+            assertEquals("text/plain", viewer.type)
+            assertTrue(viewer.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            val downloaded = checkNotNull(viewer.data)
+            assertEquals("${context.packageName}.files", downloaded.authority)
+            assertEquals("Agenda contents", context.contentResolver.openInputStream(downloaded)!!.bufferedReader().use { it.readText() })
+        } finally {
+            downloads.listFiles()?.filter { it.name.endsWith("-agenda.txt") }?.forEach { it.delete() }
+            upload.delete()
+        }
+    }
+
+    @Test fun switchingOffBackgroundMessagesKeepsTheSignedInActivityOpen() {
+        beginSignedIn()
+        startBackgroundMessages()
+
+        description(R.string.background_mode).performClick()
+        assertBackgroundMessagesStopped()
+    }
+
+    @Test fun stoppingWhileBackgroundServiceIsStartingKeepsTheSignedInActivityOpen() {
+        beginSignedIn()
+        scenario.onActivity {
+            BackgroundMode.enable(it)
+            BackgroundMode.disable(it)
+        }
+        assertBackgroundMessagesStopped()
+        assertEquals(1L, server.subscriptions.awaitItem().identifier.getLong("room_id"))
+        assertTrue(server.subscriptions.isEmpty())
+    }
+
+    @Test fun quicklyReenablingBackgroundMessagesKeepsTheNewConnectionActive() {
+        beginSignedIn()
+        val original = startBackgroundMessages()
+
+        scenario.onActivity {
+            BackgroundMode.disable(it)
+            BackgroundMode.enable(it)
+        }
+        val restarted = awaitBackgroundConnection()
+        assertNotSame(original.socket, restarted.socket)
+        server.publishProjectMessage(restarted.socket)
+        compose.waitUntil(10_000) {
+            manager.activeNotifications.any { it.notification.category == Notification.CATEGORY_MESSAGE }
+        }
+        description(R.string.background_mode).assertIsOn().performClick()
+        assertBackgroundMessagesStopped()
+    }
+
+    @Test fun backgroundToggleNotificationRoomNavigationAndStopAction() {
+        beginSignedIn()
+
+        val subscription = startBackgroundMessages()
+        server.publishProjectMessage(subscription.socket)
+        compose.waitUntil(10_000) {
+            manager.activeNotifications.any { it.notification.category == Notification.CATEGORY_MESSAGE }
+        }
+        val message = manager.activeNotifications.single { it.notification.category == Notification.CATEGORY_MESSAGE }.notification
+        assertEquals("New project update", message.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        message.contentIntent.send()
+        waitForText("New project update")
+        text(R.string.back).performClick()
+        waitForText("General")
+
+        val stop = checkNotNull(ongoingNotification()).actions.single()
+        assertEquals(activityContext.getString(R.string.background_stop), stop.title.toString())
+        stop.actionIntent.send()
+        assertBackgroundMessagesStopped()
+    }
+
+    private fun startBackgroundMessages(): TestCampfireServer.Subscription {
+        val background = description(R.string.background_mode)
+        background.assertIsOff().performClick()
+        background.assertIsOn()
+        return awaitBackgroundConnection()
+    }
+
+    private fun awaitBackgroundConnection(): TestCampfireServer.Subscription {
+        val subscriptions = listOf(server.subscriptions.awaitItem(), server.subscriptions.awaitItem())
+        assertEquals(setOf(1L, 2L), subscriptions.map { it.identifier.getLong("room_id") }.toSet())
+        compose.waitUntil(10_000) {
+            ongoingNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ==
+                activityContext.getString(R.string.background_connected)
+        }
+        return subscriptions.first()
+    }
+
+    private fun assertBackgroundMessagesStopped() {
+        compose.waitUntil(10_000) { !BackgroundMode.enabled.value && ongoingNotification() == null }
+        scenario.onActivity {
+            assertSame(activityContext, it)
+            assertEquals(Lifecycle.State.RESUMED, it.lifecycle.currentState)
+        }
+        description(R.string.background_mode).assertIsOff()
+        assertEquals(server.origin, SessionStore(context).load()?.first)
+        assertTrue(server.signOuts.isEmpty())
+        scrollToText("General").performClick()
+        waitForText("Latest from General")
+    }
+
+    private fun beginSignedIn() {
+        fillSignIn("password")
+        text(R.string.sign_in).performClick()
+        waitForText("General")
+    }
+
+    private fun fillSignIn(password: String) {
+        field(R.string.server_url).performTextInput(server.origin)
+        field(R.string.email).performTextInput("reader@example.test")
+        field(R.string.password).performTextInput(password)
+        closeSoftKeyboard()
+    }
+
+    private fun ongoingNotification(): Notification? =
+        manager.activeNotifications.map { it.notification }.singleOrNull { it.category == Notification.CATEGORY_SERVICE }
+
+    private fun text(id: Int) = compose.onNodeWithText(activityContext.getString(id))
+    private fun description(id: Int) = compose.onNodeWithContentDescription(activityContext.getString(id))
+    private fun field(id: Int) = compose.onNode(hasSetTextAction() and hasText(activityContext.getString(id)))
+
+    private fun waitForText(value: String) {
+        compose.onNodeWithText(value).waitForDisplay()
+    }
+
+    private fun scrollToText(value: String): SemanticsNodeInteraction {
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(value))
+        return compose.onNodeWithText(value)
+    }
+
+    private fun SemanticsNodeInteraction.waitForDisplay() {
+        compose.waitUntil(10_000) { isDisplayed() }
+    }
+}

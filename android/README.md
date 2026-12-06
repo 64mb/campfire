@@ -15,6 +15,40 @@ Open Campfire and enter your server origin, email and password. Production conne
 
 `./gradlew :app:assembleRelease` enables R8 and resource shrinking. Release APKs are unsigned: configure your own signing credentials outside version control before distributing. Debug APKs use Android's development key and are suitable only for internal testing.
 
+## GitHub updates
+
+In a release build, use **Check for updates**. Campfire reads public Android releases from
+`64mb/campfire`, offers a newer version in a dialog and downloads it after approval. It checks
+the SHA-256 digest and APK identity before handing the file to the Android installer, where the
+user confirms installation. The Android setting for installing apps from Campfire must be enabled.
+
+Set the Actions variable `ANDROID_RELEASE_SIGNING_ENABLED` to `true` after configuring signing.
+Push a stable tag such as `android-v1.0.1` to run the Android release workflow. It publishes
+`campfire-android.apk` and `campfire-android.apk.sha256`. Version codes use
+`major × 1,000,000 + minor × 1,000 + patch`. Configure the following Actions secrets for
+the project's persistent release signing key:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Existing installations can receive updates signed with their existing signing key. An installation
+using the local development key must migrate to the distribution signer before it can receive
+official updates.
+
+## Tests
+
+Run the JVM unit tests with `./gradlew :app:testDebugUnitTest`. Build the instrumentation APK with `./gradlew :app:assembleIntegration :app:assembleIntegrationAndroidTest`.
+
+With one unlocked physical Android 15+ device connected over ADB, run `./gradlew :app:connectedIntegrationAndroidTest`. The suite installs under `chat.campfire.integration` with its own preferences and Keystore. It uses a loopback HTTP and WebSocket fixture on the device, so it needs no backend credentials, internet connection, or ADB reverse forwarding.
+
+To run just the HTTP and WebSocket scenarios, add
+`-Pandroid.testInstrumentationRunnerArguments.class=chat.campfire.ApiIntegrationTest` to the connected test command.
+The Compose scenarios exercise the foreground activity, document picker results, and actions from posted notifications. Keep the screen unlocked throughout the run.
+
+The instrumentation suite covers session cookies and sign-out, room history and pagination, text send and retry, attachment upload and download, Action Cable events, and background notification controls and navigation.
+
 ## Behavior and limits
 
 - Cookies are encrypted using an AES-GCM key held by Android Keystore. Passwords stay in memory only. Android backup is disabled. Signing out revokes the server session and clears local credentials even when the server session has expired or the server is unreachable
