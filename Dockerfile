@@ -56,9 +56,9 @@ ARG LIBVIPS_VERSION
 ARG LIBVIPS_DSC_SHA256
 RUN archive="https://snapshot.debian.org/archive/debian/${DEBIAN_MEDIA_SNAPSHOT}/pool/main/v/vips" && \
     dsc="vips_${LIBVIPS_VERSION}.dsc" && \
-    curl --fail-early -fsSL --retry 3 -O "${archive}/${dsc}" && \
+    curl --fail-early -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -O "${archive}/${dsc}" && \
     echo "${LIBVIPS_DSC_SHA256}  ${dsc}" | sha256sum -c - && \
-    curl --fail-early -fsSL --retry 3 -O "${archive}/vips_${LIBVIPS_VERSION%-*}.orig.tar.gz" \
+    curl --fail-early -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -O "${archive}/vips_${LIBVIPS_VERSION%-*}.orig.tar.gz" \
                        -O "${archive}/vips_${LIBVIPS_VERSION}.debian.tar.xz" && \
     dpkg-source -x "${dsc}" && \
     cd vips-${LIBVIPS_VERSION%-*} && \
@@ -80,9 +80,9 @@ ARG FFMPEG_DSC_SHA256
 RUN archive="https://snapshot.debian.org/archive/debian/${DEBIAN_MEDIA_SNAPSHOT}/pool/main/f/ffmpeg" && \
     version=${FFMPEG_VERSION#*:} && upstream=${version%-*} && revision=${version##*-} && \
     dsc="ffmpeg_${version}.dsc" && \
-    curl --fail-early -fsSL --retry 3 -O "${archive}/${dsc}" && \
+    curl --fail-early -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -O "${archive}/${dsc}" && \
     echo "${FFMPEG_DSC_SHA256}  ${dsc}" | sha256sum -c - && \
-    curl --fail-early -fsSL --retry 3 -O "${archive}/ffmpeg_${upstream}.orig.tar.xz" \
+    curl --fail-early -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -O "${archive}/ffmpeg_${upstream}.orig.tar.xz" \
                        -O "${archive}/ffmpeg_${upstream}.orig.tar.xz.asc" \
                        -O "${archive}/ffmpeg_${version}.debian.tar.xz" && \
     dpkg-source -x "${dsc}" && \
