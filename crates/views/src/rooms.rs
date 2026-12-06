@@ -78,6 +78,8 @@ pub struct ShowView {
     pub join_code: String,
     /// `Turbo::StreamsChannel.signed_stream_name([room, :messages])`.
     pub messages_stream_name: String,
+    #[serde(default)]
+    pub voice_available: bool,
 }
 
 /// `rooms/show`.

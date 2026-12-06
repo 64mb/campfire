@@ -60,6 +60,9 @@ pub struct Config {
     pub fragment_cache_bytes: usize,
     /// Private completed-response store (`CAMPFIRE_RESPONSE_CACHE_MB`; zero disables it).
     pub response_cache_bytes: usize,
+    pub voice_stun_url: Option<String>,
+    pub voice_turn: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
+    pub voice_udp: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,8 +130,50 @@ impl Config {
             }
         };
 
+        let voice_udp = match (present("CAMPFIRE_VOICE_BIND"), present("CAMPFIRE_VOICE_ADVERTISE")) {
+            (None, None) => None,
+            (Some(bind), Some(advertise)) => {
+                let bind: std::net::SocketAddr = bind.parse().context("invalid CAMPFIRE_VOICE_BIND")?;
+                let advertise: std::net::SocketAddr = advertise.parse().context("invalid CAMPFIRE_VOICE_ADVERTISE")?;
+                anyhow::ensure!(
+                    !advertise.ip().is_unspecified() && advertise.port() != 0,
+                    "voice needs a reachable advertised UDP address"
+                );
+                anyhow::ensure!(bind.is_ipv4() == advertise.is_ipv4(), "voice bind and advertised addresses must use the same IP family");
+                Some((bind, advertise))
+            }
+            _ => bail!("set both CAMPFIRE_VOICE_BIND and CAMPFIRE_VOICE_ADVERTISE to enable voice"),
+        };
+
+        let voice_turn = match (present("CAMPFIRE_VOICE_TURN_BIND"), present("CAMPFIRE_VOICE_TURN_ADVERTISE")) {
+            (None, None) => None,
+            (Some(bind), Some(advertise)) => {
+                let (media_bind, media_advertise) = voice_udp.context("TURN requires configured voice UDP addresses")?;
+                let bind: std::net::SocketAddr = bind.parse().context("invalid CAMPFIRE_VOICE_TURN_BIND")?;
+                let advertise: std::net::SocketAddr = advertise.parse().context("invalid CAMPFIRE_VOICE_TURN_ADVERTISE")?;
+                anyhow::ensure!(
+                    media_bind.port() != 0 && advertise.port() != 0 && !advertise.ip().is_unspecified(),
+                    "TURN requires a fixed voice bind port and a reachable advertised TURN address"
+                );
+                anyhow::ensure!(
+                    bind.is_ipv4() == advertise.is_ipv4() && advertise.is_ipv4() == media_advertise.is_ipv4(),
+                    "voice and TURN addresses must use the same IP family"
+                );
+                Some((bind, advertise))
+            }
+            _ => bail!("set both CAMPFIRE_VOICE_TURN_BIND and CAMPFIRE_VOICE_TURN_ADVERTISE to enable TURN"),
+        };
+
         Ok(Self {
             secret_key_base,
+            voice_stun_url: present("CAMPFIRE_VOICE_STUN_URL")
+                .map(|url| {
+                    anyhow::ensure!(url.starts_with("stun:") || url.starts_with("stuns:"), "CAMPFIRE_VOICE_STUN_URL must be a STUN URL");
+                    Ok::<_, anyhow::Error>(url)
+                })
+                .transpose()?,
+            voice_udp,
+            voice_turn,
             show_admin_contact: match get("CAMPFIRE_SHOW_ADMIN_CONTACT") {
                 None => true,
                 Some(value) => value.parse::<bool>().context("CAMPFIRE_SHOW_ADMIN_CONTACT must be true or false")?,

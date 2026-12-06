@@ -96,6 +96,20 @@ impl Room {
         query_one(conn, concat!("SELECT ", room_columns!(), r#" FROM "rooms" WHERE "rooms"."id" = ? LIMIT 1"#), [id], Self::from_row)
     }
 
+    pub fn voice_enabled(conn: &Connection, room_id: i64) -> Result<bool> {
+        Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM voice_rooms WHERE room_id = ?)", [room_id], |row| row.get(0))?)
+    }
+
+    pub fn set_voice_enabled(tx: &mut Tx<'_>, room_id: i64, enabled: bool) -> Result<()> {
+        let statement = if enabled {
+            "INSERT INTO voice_rooms (room_id) VALUES (?) ON CONFLICT(room_id) DO NOTHING"
+        } else {
+            "DELETE FROM voice_rooms WHERE room_id = ?"
+        };
+        tx.conn().execute(statement, [room_id])?;
+        Ok(())
+    }
+
     pub fn all(conn: &Connection) -> Result<Vec<Self>> {
         query_all(conn, concat!("SELECT ", room_columns!(), r#" FROM "rooms""#), [], Self::from_row)
     }

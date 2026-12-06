@@ -43,6 +43,7 @@ pub mod searches;
 pub mod sessions;
 pub mod unfurl_links;
 pub mod users;
+pub mod voice;
 pub mod welcome;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
@@ -134,6 +135,10 @@ pub fn routes() -> &'static [Route] {
 #[rustfmt::skip]
 static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
     vec![
+        get("/rooms/:room_id/voice", "voice#show", voice::show),
+        patch("/rooms/:room_id/voice", "voice#update", voice::update),
+        post("/rooms/:room_id/voice/join", "voice#join", voice::join),
+        delete("/rooms/:room_id/voice/peers/:peer_id", "voice#leave", voice::leave),
         post("/api/v1/session", "mobile#create_session", mobile::create_session),
         delete("/api/v1/session", "mobile#destroy_session", mobile::destroy_session),
         get("/api/v1/me", "mobile#me", mobile::me),
@@ -546,7 +551,7 @@ mod tests {
     #[test]
     fn the_table_is_rails_routes_in_order() {
         let rails = vectors().routes;
-        let ours: Vec<_> = routes().iter().filter(|route| route.controller() != "mobile").collect();
+        let ours: Vec<_> = routes().iter().filter(|route| !matches!(route.controller(), "mobile" | "voice")).collect();
         for (i, (rails, ours)) in rails.iter().zip(&ours).enumerate() {
             let defaults: std::collections::BTreeMap<String, String> =
                 ours.defaults.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -657,7 +662,9 @@ mod tests {
             .iter()
             .map(|sample| sample.path.clone())
             .chain(vectors.routes.iter().flat_map(|route| filled_in(&route.path)))
-            .chain(routes().iter().filter(|route| route.controller() == "mobile").flat_map(|route| filled_in(route.pattern)));
+            .chain(
+                routes().iter().filter(|route| matches!(route.controller(), "mobile" | "voice")).flat_map(|route| filled_in(route.pattern)),
+            );
         seeds.flat_map(|seed| [normalize_path(&seed), seed]).flat_map(|path| variants(&path)).collect()
     }
 

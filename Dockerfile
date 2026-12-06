@@ -41,7 +41,7 @@ FROM docker.io/library/rust:${RUST_VERSION}-${DEBIAN_RELEASE} AS media-base
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources && \
     apt-get update -qq && \
     apt-get install --no-install-recommends -y \
-      dpkg-dev meson ninja-build nasm \
+      cmake dpkg-dev meson ninja-build nasm \
       libglib2.0-dev libexpat1-dev zlib1g-dev libjpeg62-turbo-dev libspng-dev libpng-dev \
       libwebp-dev libtiff-dev libheif-dev libexif-dev liblcms2-dev libcgif-dev libimagequant-dev \
       libhwy-dev libdav1d-dev libbz2-dev liblzma-dev

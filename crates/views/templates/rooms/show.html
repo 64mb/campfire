@@ -6,7 +6,10 @@
   <meta name="current-room-id" content="{{ show.room.id }}">
 {%- endblock %}
 
-{%- block nav %}{% let room = &show.room %}{% include "rooms/show/_nav.html" %}{% endblock %}
+{%- block nav %}{% let room = &show.room %}{% include "rooms/show/_nav.html" %}{%- if show.voice_available %}
+  <span hidden data-room-voice-url="{{ ctx.url(h::routes::room(room.id).as_str()) }}/voice" data-room-voice-name="{{ room.display_name }}"></span>
+  <script type="module" src="{{ ctx.asset("room_voice.js") }}"></script>
+{%- endif %}{% endblock %}
 
 {%- block sidebar %}{{ h::sidebar_turbo_frame_tag(Some(h::routes::user_sidebar().as_str()), "") }}{% endblock %}
 

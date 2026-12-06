@@ -30,6 +30,9 @@ pub use crate::channels::Cable;
 /// Everything that outlives a request. Cheap to share as [`App`].
 pub struct AppState {
     pub config: Config,
+    pub voice: Option<crate::voice::Voice>,
+    pub voice_relay: Option<crate::voice::Relay>,
+    pub voice_admission: tokio::sync::Mutex<()>,
     pub secrets: Arc<Secrets>,
     pub clock: SharedClock,
     pub db: Database,
@@ -150,8 +153,21 @@ pub async fn boot(config: Config) -> anyhow::Result<Booted> {
     let fragment_cache = FragmentCache::new(config.fragment_cache_bytes);
     let response_cache = crate::response_cache::Store::open(db.path(), config.response_cache_bytes)?;
     let web_push = crate::integrations::web_push_pool(&config, &db);
+    let voice = match config.voice_udp {
+        Some((bind, advertise)) => Some(crate::voice::Voice::bind(bind, advertise).await?),
+        None => None,
+    };
+    let voice_relay = match (config.voice_turn, config.voice_udp) {
+        (Some((listen, advertise)), Some((media_bind, media_advertise))) => {
+            Some(crate::voice::Relay::bind(listen, advertise, media_bind, media_advertise).await?)
+        }
+        _ => None,
+    };
     let app = Arc::new(AppState {
         config,
+        voice,
+        voice_relay,
+        voice_admission: tokio::sync::Mutex::new(()),
         secrets,
         clock: clock.clone(),
         db,
@@ -163,6 +179,10 @@ pub async fn boot(config: Config) -> anyhow::Result<Booted> {
         fragment_cache,
         response_cache,
     });
+
+    if app.voice.is_some() {
+        tokio::spawn(crate::controllers::voice::monitor_access(Arc::downgrade(&app)));
+    }
 
     let mut registry = jobs::Registry::with_core_jobs();
     // Room::PushMessageJob and Bot::WebhookJob

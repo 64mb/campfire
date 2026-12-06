@@ -28,6 +28,10 @@ campfire_cable    = { path = "crates/cable" }
 campfire_assets   = { path = "crates/assets" }
 campfire_views    = { path = "crates/views" }
 
+str0m        = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+turn         = "0.17.3"
+stun         = "0.17.0"
+webrtc-util  = { version = "0.17.1", default-features = false, features = ["conn"] }
 tokio        = { version = "1", features = ["full"] }
 # Router plus ConnectInfo (`tokio`) only: kit parses params and multipart itself, the front server
 # serves over hyper, and the cable does its own WebSocket upgrade and framing. Tests add `http1`

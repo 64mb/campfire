@@ -640,3 +640,56 @@
   inline-size: 32px;
   block-size: 32px;
 }
+
+#nav > .btn.room-voice-toggle {
+  inline-size: auto;
+  padding-inline: 0.6em;
+  white-space: nowrap;
+}
+
+.room-voice-panel {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-darker);
+  border-radius: 0.75rem;
+  box-shadow: 0 0.35rem 1.5rem color-mix(in srgb, var(--color-text) 18%, transparent);
+  color: var(--color-text);
+  inline-size: min(22rem, calc(100vw - 2rem));
+  inset: auto calc(var(--sidebar-width) + 1rem) calc(var(--footer-height) + 1rem) auto;
+  max-block-size: calc(100dvh - var(--footer-height) - var(--navbar-height) - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  position: fixed;
+  z-index: 4;
+}
+
+.room-voice-panel h2 {
+  font-size: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-voice-panel p,
+.room-voice-panel ul {
+  margin-block: 0.45rem;
+}
+
+.room-voice-panel li {
+  overflow-wrap: anywhere;
+}
+
+.room-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.room-voice-actions .btn {
+  border: 1px solid var(--color-border-darker);
+  min-block-size: 2rem;
+  padding-inline: 0.65rem;
+}
+
+.room-voice-actions [aria-pressed="true"] {
+  background-color: var(--color-text);
+  color: var(--color-bg);
+}

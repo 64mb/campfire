@@ -12,6 +12,7 @@ mod response_cache;
 mod rich_text;
 #[cfg(test)]
 mod test_support;
+mod voice;
 
 /// jemalloc: the room page alone makes thousands of allocations per request, across the runtime
 /// workers, the database's writer and reader threads, and the blocking pool.

@@ -10,8 +10,7 @@ The app includes TLS, HTTP/2, Web Push, bot webhooks, search and Action Cable-co
 
 The native [Android client](android/README.md) uses Kotlin and Jetpack Compose, supports Android
 15 and newer, and connects to this fork's [mobile JSON API](docs/android-api.md). Background
-[notification decisions](docs/android-notifications.md) and the [voice-room research](docs/voice-research.md)
-are documented separately. Voice is a planned extension of existing rooms, not implemented yet.
+[notification decisions](docs/android-notifications.md) are documented separately.
 
 ## Running it
 
@@ -91,7 +90,29 @@ against Rails. See [`parity/SCREENS.md`](parity/SCREENS.md) for coverage and mas
 [`AGENTS.md`](AGENTS.md) for repository layout and working rules,
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for contributions, and [`SECURITY.md`](SECURITY.md) for security reports.
 
+## Browser voice
+
+Voice uses WebRTC audio in existing rooms, with a Rust SFU in the Campfire process. On an HTTPS
+deployment, set `CAMPFIRE_VOICE_BIND` to a local UDP socket address (for example
+`0.0.0.0:40000`) and `CAMPFIRE_VOICE_ADVERTISE` to the reachable public UDP address and port.
+Publish that port as UDP when using Docker (for example `-p 40000:40000/udp`) and allow it
+through the firewall. The HTTP reverse proxy continues to serve the normal HTTPS interface.
+
+An administrator can enable voice from the room header. Room members can then join a call of
+up to four participants. The call stays open while navigating Campfire, and each user has one
+connection per room. Browser microphone permission is required. Audio is relayed in memory.
+
+Optional `CAMPFIRE_VOICE_STUN_URL` supplies a browser STUN server. Set
+`CAMPFIRE_VOICE_TURN_BIND` and `CAMPFIRE_VOICE_TURN_ADVERTISE` to enable the built-in UDP
+TURN listener, and publish its advertised port as UDP too. TURN credentials are issued to
+authenticated room members and expire. Networks blocking UDP entirely require a TCP/TLS relay
+path. See the [design notes](docs/voice-research.md).
+
 ## Known differences
+
+- Existing rooms can optionally host browser audio calls through the built-in WebRTC SFU.
+  Room settings are stored in a separate additive SQLite table
+
 
 - The web interface uses a neutral light/dark palette, a wider conversation area, a compact
   sidebar, consistent controls and keyboard focus, current-room indicators, larger touch targets

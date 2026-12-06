@@ -206,6 +206,7 @@ async fn render_show(c: &mut Ctx, room: Room) -> Result {
             let original = Room::original(conn)?.is_some_and(|original| original.id == room.id);
             let room_gid = crate::channels::room_gid(&room).to_param();
             Ok(campfire_views::rooms::ShowView {
+                voice_available: app.voice.is_some(),
                 room: presenter.room_view(&room, &user)?,
                 updated_at: room.updated_at.jiff(),
                 user: user_view(&app.secrets, &user),

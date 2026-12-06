@@ -41,9 +41,10 @@ pub const MIGRATION_VERSIONS: &[&str] = &[
 /// SHA1 of `reference/db/schema.rb`, which `db:schema:load` records in `ar_internal_metadata`.
 pub const SCHEMA_SHA1: &str = "f75da8dad38bfb179ffd757bd7a7c2b3f818bc29";
 
-/// Indexes this app adds to the Rails schema, created on boot when missing (new and existing
+/// Tables and indexes this app adds to the Rails schema, created on boot when missing (new and existing
 /// databases alike). Additive only, so the database still works with the Rails image.
 pub const ADDITIONS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS voice_rooms (room_id INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE)",
     // A room's messages are paged by `created_at` (`last_page`, `page_before`, `page_after`), and
     // with only `index_messages_on_room_id` every room page sorted the room's whole history:
     // 60 ms at 236k messages, against 0.02 ms with this index.
