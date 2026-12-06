@@ -178,6 +178,10 @@
   box-shadow: none;
 }
 
+#composer .composer__input-hint {
+  margin-inline-start: 4px;
+}
+
 #composer .lexxy-editor__content {
   line-height: 1.55;
 }
