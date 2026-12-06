@@ -18,7 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -71,7 +71,6 @@ internal fun MessageAttachment(api: Api, attachment: Attachment, enabled: Boolea
             }
         }
         val image = bitmap
-        val context = LocalContext.current
         Box(modifier) {
             when {
                 image != null -> BoxWithConstraints {
@@ -95,7 +94,7 @@ internal fun MessageAttachment(api: Api, attachment: Attachment, enabled: Boolea
                     Box(Modifier.fillMaxWidth().height(height)) {
                         Image(image.asImageBitmap(), contentDescription = attachment.filename, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                         FilledIconButton(onClick = { expanded = false }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                            Icon(painterResource(R.drawable.ic_close), contentDescription = context.getString(R.string.dismiss))
+                            Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.dismiss))
                         }
                     }
                 }

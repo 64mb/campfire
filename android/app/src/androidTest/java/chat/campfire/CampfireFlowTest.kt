@@ -2,11 +2,14 @@ package chat.campfire
 
 import android.Manifest
 import android.app.Activity
+import android.app.LocaleManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Instrumentation.ActivityResult
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.LocaleList
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -215,6 +218,65 @@ class CampfireFlowTest {
         assertBackgroundMessagesStopped()
     }
 
+    @Test fun switchingLanguagesKeepsTheSignedInActivityAndBackgroundConnection() {
+        beginSignedIn()
+        val subscription = startBackgroundMessages()
+        val locales = context.getSystemService(LocaleManager::class.java)
+        val original = locales.applicationLocales
+        try {
+            listOf(
+                R.string.language_ru to LocaleList.forLanguageTags("ru"),
+                R.string.language_en to LocaleList.forLanguageTags("en"),
+                R.string.language_system to LocaleList.getEmptyLocaleList()
+            ).forEach { (entry, preferred) ->
+                description(R.string.language).performClick()
+                text(entry).performClick()
+                val applied = if (preferred.isEmpty) locales.systemLocales else preferred
+                compose.waitUntil(10_000) { locales.applicationLocales == preferred }
+                refreshResumedActivity(applied)
+                val resources = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                    setLocales(applied)
+                }).resources
+                waitForText(resources.getString(R.string.rooms))
+                compose.onNodeWithContentDescription(resources.getString(R.string.background_mode)).assertIsOn()
+                assertNotNull(ongoingNotification())
+            }
+            server.publishProjectMessage(subscription.socket)
+            compose.waitUntil(10_000) {
+                manager.activeNotifications.any { it.notification.category == Notification.CATEGORY_MESSAGE }
+            }
+            assertTrue(server.subscriptions.isEmpty())
+            assertEquals(server.origin, SessionStore(context).load()?.first)
+            scrollToText("General").performClick()
+            waitForText("Latest from General")
+        } finally {
+            instrumentation.runOnMainSync { locales.applicationLocales = original }
+        }
+    }
+
+    @Test fun switchingLanguagesTranslatesAnExistingSignInError() {
+        fillSignIn("wrong password")
+        text(R.string.sign_in).performClick()
+        text(R.string.error_credentials).waitForDisplay()
+        val locales = context.getSystemService(LocaleManager::class.java)
+        val original = locales.applicationLocales
+        try {
+            listOf(R.string.language_ru to "ru", R.string.language_en to "en").forEach { (entry, tag) ->
+                description(R.string.language).performClick()
+                text(entry).performClick()
+                val applied = LocaleList.forLanguageTags(tag)
+                refreshResumedActivity(applied)
+                val resources = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                    setLocales(applied)
+                }).resources
+                waitForText(resources.getString(R.string.error_credentials))
+            }
+            assertEquals(1, server.signIns.size)
+        } finally {
+            instrumentation.runOnMainSync { locales.applicationLocales = original }
+        }
+    }
+
     @Test fun backgroundToggleNotificationRoomNavigationAndStopAction() {
         beginSignedIn()
 
@@ -241,6 +303,21 @@ class CampfireFlowTest {
         background.assertIsOff().performClick()
         background.assertIsOn()
         return awaitBackgroundConnection()
+    }
+
+    private fun refreshResumedActivity(locales: LocaleList) {
+        compose.waitUntil(10_000) {
+            if (scenario.state != Lifecycle.State.RESUMED) return@waitUntil false
+            var applied = false
+            scenario.onActivity {
+                if (it.lifecycle.currentState == Lifecycle.State.RESUMED && it.resources.configuration.locales[0] == locales[0]) {
+                    activityContext = it
+                    it.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    applied = true
+                }
+            }
+            applied
+        }
     }
 
     private fun awaitBackgroundConnection(): TestCampfireServer.Subscription {

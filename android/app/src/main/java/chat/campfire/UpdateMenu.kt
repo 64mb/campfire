@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -42,14 +43,14 @@ internal fun UpdateMenu(enabled: Boolean) {
     }
 
     TextButton(enabled = enabled && !checking, onClick = { scope.launch { check() } }) {
-        ActionLabel(R.drawable.ic_refresh, context.getString(R.string.update_check))
+        ActionLabel(R.drawable.ic_refresh, stringResource(R.string.update_check))
     }
 
     release?.let { available ->
         AlertDialog(
             onDismissRequest = { if (!checking) { release = null; downloaded = null } },
-            title = { Text(context.getString(R.string.update_available, available.versionName)) },
-            text = { Text(context.getString(if (message == 0) R.string.update_description else message)) },
+            title = { Text(stringResource(R.string.update_available, available.versionName)) },
+            text = { Text(stringResource(if (message == 0) R.string.update_description else message)) },
             confirmButton = {
                 TextButton(enabled = !checking, onClick = {
                     scope.launch {
@@ -74,18 +75,18 @@ internal fun UpdateMenu(enabled: Boolean) {
                             checking = false
                         }
                     }
-                }) { Text(context.getString(if (checking) R.string.update_downloading else R.string.update_install)) }
+                }) { Text(stringResource(if (checking) R.string.update_downloading else R.string.update_install)) }
             },
             dismissButton = {
                 TextButton(enabled = !checking, onClick = { release = null; downloaded = null; message = 0 }) {
-                    Text(context.getString(R.string.dismiss))
+                    Text(stringResource(R.string.dismiss))
                 }
             }
         )
     }
     if (release == null && message != 0) {
-        AlertDialog(onDismissRequest = { message = 0 }, text = { Text(context.getString(message)) }, confirmButton = {
-            TextButton(onClick = { message = 0 }) { Text(context.getString(R.string.dismiss)) }
+        AlertDialog(onDismissRequest = { message = 0 }, text = { Text(stringResource(message)) }, confirmButton = {
+            TextButton(onClick = { message = 0 }) { Text(stringResource(R.string.dismiss)) }
         })
     }
 }
