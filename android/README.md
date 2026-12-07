@@ -73,6 +73,8 @@ CAMPFIRE_TEST_MINIFIED=1 ./gradlew :app:connectedIntegrationAndroidTest \
 
 For a local test server, forward TCP signaling with ADB and advertise a UDP address the phone can reach.
 
+Use the [voice latency benchmark](benchmarks/voice/README.md) to compare WebRTC buffering and synthetic pulse delays on the physical phone and browser.
+
 ## Behavior and limits
 
 - Cookies are encrypted using an AES-GCM key held by Android Keystore. Passwords stay in memory only. Android backup is disabled. Signing out clears local credentials immediately and attempts to revoke the server session with a bounded request

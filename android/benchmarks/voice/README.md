@@ -1,0 +1,59 @@
+# Campfire voice latency
+
+Use an isolated Rust Campfire server, a voice-enabled room and separate test accounts
+for the physical Android phone and browser. Keep the hardware audio routes fixed between
+runs. For a local server, forward HTTP with `adb reverse` and advertise a UDP address the
+phone can reach directly.
+
+1. Open the test room in Chromium or Orca and evaluate [browser.js](browser.js) in the page
+   before joining. It substitutes a 900 Hz pulse for the browser microphone and detects
+   700 Hz pulses from Android. Join voice. Reload the page before changing configurations.
+2. Run `python3 clock.py > clock.json` on the browser host with the phone connected to ADB.
+   It estimates the phone's clock offset and saves the command round-trip times.
+3. From the `android` directory, run the measurement using credentials for the isolated instance.
+
+   ```sh
+   ./gradlew :app:connectedIntegrationAndroidTest \
+     -Pandroid.testInstrumentationRunnerArguments.class=chat.campfire.VoiceLatencyIntegrationTest \
+     -Pandroid.testInstrumentationRunnerArguments.voiceServer="$VOICE_TEST_SERVER" \
+     -Pandroid.testInstrumentationRunnerArguments.voiceEmail="$VOICE_TEST_EMAIL" \
+     -Pandroid.testInstrumentationRunnerArguments.voicePassword="$VOICE_TEST_PASSWORD" \
+     -Pandroid.testInstrumentationRunnerArguments.voiceMeasureRoomId="$VOICE_TEST_ROOM" \
+     -Pandroid.testInstrumentationRunnerArguments.voiceMeasureSeconds=22 \
+     -Pandroid.testInstrumentationRunnerArguments.voiceMeasureTones=true
+   ```
+
+4. Save `JSON.stringify(campfireLatency.capture())` from the browser as `browser.json`.
+   Save Android stats with
+   `adb logcat -d -v brief -s CampfireVoiceStats:I CampfireVoiceTone:I > android.log`.
+   Run `python3 summarize.py clock.json browser.json android.log`.
+
+The synthetic path runs from audio generation to the decoded audio callback. Android's callback
+fires after an AudioTrack write. The remaining hardware playback and capture latencies require
+an acoustic measurement. The script also reports transport RTT, the average WebRTC jitter
+buffer delay, packet loss and samples reconstructed to fill gaps. Compare several runs and
+the number of detected pulses to distinguish a latency reduction from dropped audio.
+
+For comparison runs, pass one of these extra instrumentation arguments. Leave all of them
+unset to use the normal shipping audio configuration.
+
+- `voiceLowLatencyPlayout=true`: request Android's fast audio output
+- `voiceFastJitterCatchup=true`: enable faster NetEq acceleration
+- `voiceNetEqResampleIntervalMs=100`: change NetEq's delay sampling interval
+
+## Xiaomi Android 15 and Orca Chromium, December 2026
+
+The 48 kHz browser graph and local network were held fixed. The loss run dropped every
+73rd outbound browser RTP packet before the SFU. Each row summarizes approximately
+20 seconds after warm-up.
+
+| Scenario | Web → Android median | Android → web median | Android jitter buffer | Android concealed samples |
+| --- | ---: | ---: | ---: | ---: |
+| Clean connection, shipping settings | 128 ms | 64 ms | 91 ms | 0 |
+| Upstream loss, previous Rust behavior | 355 ms | 75 ms | 274 ms | 12,250 |
+| Upstream loss, Rust 60 ms reorder deadline | 146 ms | 86 ms | 90 ms | 8,237 |
+
+All 16 and 17 eligible web-to-Android markers matched in the two loss runs. The
+60 ms limit only affects frames held behind an upstream gap. Android's low-latency
+output shortened the mixer track buffer on this device but caused excessive receiver queue
+growth in the synthetic tests. Android playback defaults were retained.

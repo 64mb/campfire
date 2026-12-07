@@ -12,6 +12,7 @@
 -keep class chat.campfire.VoiceCallService$Companion { *; }
 -keep class chat.campfire.VoiceApiKt { *; }
 -keep class chat.campfire.VoiceStatus { *; }
+-keep class chat.campfire.VoiceJoin { *; }
 -keep class chat.campfire.VoiceParticipant { *; }
 -keep class chat.campfire.VoicePeer { *; }
 -keep enum chat.campfire.VoicePeerState { *; }

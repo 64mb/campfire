@@ -138,7 +138,13 @@ impl MediaServer {
         let offer = SdpOffer::from_sdp_string(sdp).map_err(|_| VoiceError::InvalidOffer)?;
         let (microphone, downlinks) = validate_offer(&offer)?;
         let now = Instant::now();
-        let mut rtc = RtcConfig::new().set_ice_lite(true).clear_codecs().enable_opus(true, false).build(now);
+        let mut rtc = RtcConfig::new()
+            .set_ice_lite(true)
+            // allow brief reordering without holding later voice frames for a lost packet
+            .set_reordering_timeout_audio(Some(Duration::from_millis(60)))
+            .clear_codecs()
+            .enable_opus(true, false)
+            .build(now);
         rtc.add_local_candidate(self.candidate.clone());
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|_| VoiceError::InvalidOffer)?;
         if std::iter::once(microphone)
@@ -312,20 +318,30 @@ mod tests {
         }
 
         async fn pump(&mut self) {
+            self.pump_dropping_rtp(false).await;
+        }
+
+        async fn pump_dropping_rtp(&mut self, drop_rtp: bool) -> bool {
             self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
-            self.drain().await;
+            let dropped = self.drain(drop_rtp).await;
             let mut buffer = [0; MAX_DATAGRAM_BYTES];
             while let Ok((size, source)) = self.socket.try_recv_from(&mut buffer) {
                 let packet = Receive::new(Protocol::Udp, source, self.socket.local_addr().unwrap(), &buffer[..size]).unwrap();
                 self.rtc.handle_input(Input::Receive(Instant::now(), packet)).unwrap();
-                self.drain().await;
+                self.drain(false).await;
             }
+            dropped
         }
 
-        async fn drain(&mut self) {
+        async fn drain(&mut self, drop_rtp: bool) -> bool {
+            let mut dropped = false;
             loop {
                 match self.rtc.poll_output().unwrap() {
                     Output::Transmit(packet) => {
+                        if drop_rtp && !dropped && is_rtp_packet(&packet.contents) {
+                            dropped = true;
+                            continue;
+                        }
                         self.socket.send_to(&packet.contents, packet.destination).await.unwrap();
                     }
                     Output::Event(Event::MediaData(frame)) => self.received.push(frame),
@@ -333,6 +349,7 @@ mod tests {
                     Output::Timeout(_) => break,
                 }
             }
+            dropped
         }
 
         fn send_audio(&mut self, millis: u64) {
@@ -340,6 +357,10 @@ mod tests {
             let pt = writer.payload_params().next().unwrap().pt();
             writer.write(pt, Instant::now(), MediaTime::from_millis(millis), OPUS_SILENCE).unwrap();
         }
+    }
+
+    fn is_rtp_packet(packet: &[u8]) -> bool {
+        packet.len() >= 12 && packet[0] >> 6 == 2 && !(192..=223).contains(&packet[1])
     }
 
     #[tokio::test]
@@ -397,5 +418,52 @@ mod tests {
         voice.revoke(vec![Identity { room_id: 1, user_id: 1, session_id: 11 }]).await.unwrap();
         assert_eq!(voice.participants(1).await.unwrap().len(), 1);
         assert_eq!(voice.participants(2).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn emits_audio_after_a_dropped_rtp_packet_within_250ms() {
+        let address = LOOPBACK.parse().unwrap();
+        let voice = Voice::bind(address, address).await.unwrap();
+        let (mut sender, _) = Client::join(&voice, 1, 1).await;
+        let (mut listener, _) = Client::join(&voice, 1, 2).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                sender.pump().await;
+                listener.pump().await;
+                if sender.rtc.is_connected() && listener.rtc.is_connected() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        sender.send_audio(0);
+        sender.pump().await;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while listener.received.is_empty() {
+                sender.pump().await;
+                listener.pump().await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("initial RTP frame should arrive");
+
+        sender.send_audio(20);
+        assert!(sender.pump_dropping_rtp(true).await, "test must drop an outgoing RTP packet");
+        sender.send_audio(40);
+        sender.pump().await;
+
+        tokio::time::timeout(Duration::from_millis(250), async {
+            while listener.received.len() < 2 {
+                sender.pump().await;
+                listener.pump().await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("audio after the RTP gap should be emitted within 250ms");
     }
 }

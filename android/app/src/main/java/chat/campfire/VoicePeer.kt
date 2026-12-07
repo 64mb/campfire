@@ -19,14 +19,21 @@ import livekit.org.webrtc.MediaStream
 import livekit.org.webrtc.MediaStreamTrack
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.RTCStatsReport
 import livekit.org.webrtc.RtpTransceiver.RtpTransceiverDirection
 import livekit.org.webrtc.RtpTransceiver.RtpTransceiverInit
 import livekit.org.webrtc.SdpObserver
 import livekit.org.webrtc.SessionDescription
+import livekit.org.webrtc.audio.JavaAudioDeviceModule
 
 internal enum class VoicePeerState { Connecting, Connected, Disconnected, Failed, Closed }
 
-internal class VoicePeer(context: Context) {
+internal class VoicePeer(
+    context: Context,
+    private val fastJitterCatchup: Boolean = false,
+    private val netEqResampleIntervalMs: Int? = null,
+    private val configureAudioDevice: (JavaAudioDeviceModule.Builder.() -> Unit)? = null,
+) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private var previousAudioMode: Int? = null
@@ -53,7 +60,19 @@ internal class VoicePeer(context: Context) {
         try {
             previousAudioMode = audioManager.mode
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            val rtcFactory = PeerConnectionFactory.builder().createPeerConnectionFactory().also { factory = it }
+            val factoryBuilder = PeerConnectionFactory.builder()
+            netEqResampleIntervalMs?.let {
+                factoryBuilder.setFieldTrials("WebRTC-Audio-NetEqDelayManagerConfig/resample_interval_ms:$it/")
+            }
+            val audioDevice = configureAudioDevice?.let { configure ->
+                JavaAudioDeviceModule.builder(appContext).apply(configure).createAudioDeviceModule()
+            }
+            val rtcFactory = try {
+                if (audioDevice != null) factoryBuilder.setAudioDeviceModule(audioDevice)
+                factoryBuilder.createPeerConnectionFactory().also { factory = it }
+            } finally {
+                audioDevice?.release()
+            }
             val configuration = PeerConnection.RTCConfiguration(iceServers.map { server ->
                 PeerConnection.IceServer.builder(server.urls)
                     .setUsername(server.username.orEmpty())
@@ -62,6 +81,7 @@ internal class VoicePeer(context: Context) {
             }).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                audioJitterBufferFastAccelerate = fastJitterCatchup
                 // android can report initial gathering complete before its wifi adapter appears
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             }
@@ -109,6 +129,11 @@ internal class VoicePeer(context: Context) {
             if (index == ownSlot) transceiver.receiver.track()?.setEnabled(false)
         }
         connection.setAudioPlayout(true)
+    }
+
+    fun getStats(callback: (RTCStatsReport) -> Unit) {
+        checkMainThread()
+        checkNotNull(peer).getStats { callback(it) }
     }
 
     fun mute(muted: Boolean) {
