@@ -17,7 +17,7 @@ Open Campfire and enter your server origin, email and password. Production conne
 
 ## GitHub updates
 
-In a release build, use **Check for updates**. Campfire reads public Android releases from
+In a release build, open the three-dot menu beside the language globe and choose **Check for updates**. The dialog opens while Campfire reads public Android releases from
 `64mb/campfire`, offers a newer version in a dialog and downloads it after approval. It checks
 the SHA-256 digest and APK identity before handing the file to the Android installer, where the
 user confirms installation. The Android setting for installing apps from Campfire must be enabled.
@@ -37,6 +37,14 @@ Existing installations can receive updates signed with their existing signing ke
 using the local development key must migrate to the distribution signer before it can receive
 official updates.
 
+## Voice calls
+
+Open a room and tap **Voice** in its header. Grant microphone permission and tap **Join voice**.
+Administrators can enable voice from the same dialog when the server is configured for WebRTC.
+The call can continue while you navigate Campfire or switch apps. Use **Leave call** in Campfire
+or the ongoing call notification to end it. Calls use the same rooms, WebRTC signaling and UDP
+transport as the browser client. See [server setup](../README.md#browser-voice).
+
 ## Tests
 
 Run the JVM unit tests with `./gradlew :app:testDebugUnitTest`. Build the instrumentation APK with `./gradlew :app:assembleIntegration :app:assembleIntegrationAndroidTest`.
@@ -47,11 +55,11 @@ To run just the HTTP and WebSocket scenarios, add
 `-Pandroid.testInstrumentationRunnerArguments.class=chat.campfire.ApiIntegrationTest` to the connected test command.
 The Compose scenarios exercise the foreground activity, document picker results, and actions from posted notifications. Keep the screen unlocked throughout the run.
 
-The instrumentation suite covers session cookies and sign-out, room history and pagination, text send and retry, attachment upload and download, Action Cable events, and background notification controls and navigation.
+The instrumentation suite covers session cookies and sign-out, room history and pagination, text send and retry, attachment upload and download, Action Cable events, background notification controls and navigation, voice signaling, and native audio-only SDP generation.
 
 ## Behavior and limits
 
-- Cookies are encrypted using an AES-GCM key held by Android Keystore. Passwords stay in memory only. Android backup is disabled. Signing out revokes the server session and clears local credentials even when the server session has expired or the server is unreachable
+- Cookies are encrypted using an AES-GCM key held by Android Keystore. Passwords stay in memory only. Android backup is disabled. Signing out clears local credentials immediately and attempts to revoke the server session with a bounded request
 - Requests carry Origin and Sec-Fetch-Site headers. Cookies and authenticated attachment requests stay on the configured origin. API redirects are rejected. Attachment downloads follow at most six redirects after validating the same origin at every step
 - Rooms and message history load through the mobile JSON API. Older messages are paginated. WebSocket room events and reconnects refresh the latest history, reloading through the oldest loaded message to catch missed pages and reconcile edits/deletions
 - Failed sends retain text, attachment and the same client-generated message ID for explicit retry. Editing the draft creates a new ID. Large attachments stream from the Storage Access Framework rather than loading into memory

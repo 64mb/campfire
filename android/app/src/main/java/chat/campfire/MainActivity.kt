@@ -232,10 +232,54 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingUri = uri; pendingId = UUID.randomUUID().toString() }
     Scaffold(topBar = { TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (room == null) Icon(painterResource(R.drawable.ic_campfire), contentDescription = null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(32.dp)); Column { Text(room?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis); if (room != null) Text(if (connected) stringResource(R.string.connected) else stringResource(R.string.reconnecting), style = MaterialTheme.typography.labelSmall) } } }, navigationIcon = {
         if (room != null) TextButton(enabled = !busy, onClick = { room = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() }) { ActionLabel(R.drawable.ic_back, stringResource(R.string.back)) }
-    }, actions = { Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) { if (room == null) LanguageMenu(enabled = !busy); if (api != null && room == null) TextButton(contentPadding = PaddingValues(0.dp), enabled = !busy, onClick = { work { BackgroundMode.disable(context); val client = api!!; try { withContext(Dispatchers.IO) { client.request("/api/v1/session", method = "DELETE") } } finally { client.clearSession(); releaseClient(client); currentUserId = null; api = null; room = null; rooms = emptyList(); messages = emptyList(); draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() } } }) { ActionLabel(R.drawable.ic_logout, stringResource(R.string.sign_out), iconAfter = true) } } }) }) { padding ->
+    }, actions = {
+        if (room == null) {
+            Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                LanguageMenu(enabled = !busy)
+                val client = api
+                MoreActionsMenu(enabled = !busy, onSignOut = client?.let {
+                    {
+                        VoiceCallService.stop(context)
+                        VoiceCallService.dismissError()
+                        BackgroundMode.disable(context)
+                        val revocation = client.beginSignOut()
+                        releaseClient(client)
+                        currentUserId = null
+                        api = null
+                        room = null
+                        rooms = emptyList()
+                        messages = emptyList()
+                        draft = ""
+                        pendingUri = null
+                        pendingId = UUID.randomUUID().toString()
+                        error = null
+
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            val failure = withContext(NonCancellable + Dispatchers.IO) {
+                                try {
+                                    revocation.request("/api/v1/session", method = "DELETE", callTimeoutMillis = 3_000)
+                                    null
+                                } catch (failure: Exception) {
+                                    if (failure is ApiFailure && failure.resource == R.string.error_session) null
+                                    else displayFailure(failure)
+                                } finally {
+                                    revocation.deactivate()
+                                }
+                            }
+                            if (api == null && failure != null) error = failure
+                        }
+                    }
+                })
+            }
+        } else {
+            val client = api
+            val selected = room
+            if (client != null && selected != null) RoomVoiceButton(client, selected)
+        }
+    }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth().height(4.dp)) { if (busy || historyLoading || roomsLoading) LinearProgressIndicator(Modifier.fillMaxSize()) }
-            if (room == null) UpdateMenu(enabled = !busy)
+            if (api != null) ActiveVoiceCall()
             error?.let { failure ->
                 val message = if (failure.status == null) stringResource(failure.resource)
                     else stringResource(failure.resource, failure.status)

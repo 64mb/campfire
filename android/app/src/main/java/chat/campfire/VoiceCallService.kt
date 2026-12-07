@@ -1,0 +1,225 @@
+package chat.campfire
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+
+internal data class VoiceCall(
+    val room: Room,
+    val connected: Boolean = false,
+    val muted: Boolean = false,
+    val participants: List<VoiceParticipant> = emptyList(),
+)
+
+internal class VoiceCallService : Service() {
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private var engine: VoicePeer? = null
+    private var foreground = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val call = mutableCall.value
+        when {
+            intent?.action == LEAVE && foreground -> stopSelf()
+            call == null -> stopSelf()
+            engine != null -> Unit
+            else -> {
+                val manager = getSystemService(NotificationManager::class.java)
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL, getString(R.string.voice_title), NotificationManager.IMPORTANCE_LOW)
+                )
+                try {
+                    startForeground(NOTIFICATION, notification(call), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    foreground = true
+                    if (stopRequested || intent?.action == LEAVE) {
+                        stopSelf()
+                    } else {
+                        val peer = VoicePeer(this)
+                        engine = peer
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { runCall(call, peer) }
+                    }
+                } catch (_: Exception) {
+                    mutableError.value = R.string.voice_failed
+                    mutableCall.value = null
+                    stopSelf()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun runCall(call: VoiceCall, peer: VoicePeer) {
+        val store = SessionStore(this)
+        var client: Api? = null
+        var peerId: String? = null
+        try {
+            val saved = withContext(Dispatchers.IO) { store.load() } ?: throw ApiFailure(R.string.error_session)
+            client = Api(saved.first, store, saved.second, persistCookies = false)
+            val roomId = call.room.id
+            val status = client.voiceStatus(roomId)
+            if (!status.available || !status.enabled) throw ApiFailure(R.string.voice_unavailable)
+            val offer = peer.offer(status.iceServers)
+            // keep the returned peer identifier for cleanup if the user leaves during signaling
+            val joined = withContext(NonCancellable) {
+                client.joinVoice(roomId, offer).also { peerId = it.id }
+            }
+            currentCoroutineContext().ensureActive()
+            peer.answer(joined.sdp, joined.slot)
+            val state = withTimeoutOrNull(20_000) {
+                peer.state.first { it == VoicePeerState.Connected || it == VoicePeerState.Failed || it == VoicePeerState.Closed }
+            }
+            if (state != VoicePeerState.Connected) throw ApiFailure(R.string.voice_failed)
+            mutableCall.value = mutableCall.value?.copy(connected = true)
+            coroutineScope {
+                launch {
+                    peer.state.collectLatest { next ->
+                        mutableCall.value = mutableCall.value?.copy(connected = next == VoicePeerState.Connected)
+                        when (next) {
+                            VoicePeerState.Failed, VoicePeerState.Closed -> throw ApiFailure(R.string.voice_failed)
+                            VoicePeerState.Disconnected -> {
+                                delay(15_000)
+                                throw ApiFailure(R.string.voice_failed)
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                var failures = 0
+                while (true) {
+                    val current = try {
+                        client.voiceStatus(roomId, joined.id).also { failures = 0 }
+                    } catch (failure: Exception) {
+                        val retryable = failure is IOException || (failure as? ApiFailure)?.status in 500..599
+                        if (!retryable || ++failures >= 3) throw failure
+                        null
+                    }
+                    if (current != null && current.peerActive != true) throw ApiFailure(R.string.voice_unavailable)
+                    mutableCall.value = mutableCall.value?.let {
+                        it.copy(
+                            participants = current?.participants ?: it.participants,
+                        )
+                    }
+                    delay(5_000)
+                }
+            }
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            mutableError.value = if (failure is ApiFailure && failure.resource == R.string.voice_unavailable) {
+                R.string.voice_unavailable
+            } else {
+                R.string.voice_failed
+            }
+        } finally {
+            peer.close()
+            try {
+                withContext(NonCancellable) {
+                    val id = peerId
+                    if (client != null && id != null) runCatching { client.leaveVoice(call.room.id, id) }
+                }
+            } finally {
+                client?.deactivate()
+                mutableCall.value = null
+                stopSelf()
+            }
+        }
+    }
+
+    private fun notification(call: VoiceCall): Notification {
+        val show = Intent(this, MainActivity::class.java)
+            .putExtra(BackgroundMessagingService.ROOM_ID, call.room.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val leave = Intent(this, VoiceCallService::class.java).setAction(LEAVE)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.voice_title))
+            .setContentText(call.room.name)
+            .setContentIntent(PendingIntent.getActivity(this, NOTIFICATION, show, flags))
+            .addAction(Notification.Action.Builder(null, getString(R.string.voice_leave), PendingIntent.getService(this, NOTIFICATION, leave, flags)).build())
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        activeService = null
+        engine?.close()
+        if (engine == null) mutableCall.value = null
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        activeService = this
+    }
+
+    companion object {
+        private const val CHANNEL = "voice_calls"
+        private const val NOTIFICATION = 4100
+        private const val LEAVE = "chat.campfire.voice.LEAVE"
+        private var activeService: VoiceCallService? = null
+        private var stopRequested = false
+        private val mutableCall = MutableStateFlow<VoiceCall?>(null)
+        val call = mutableCall.asStateFlow()
+        private val mutableError = MutableStateFlow<Int?>(null)
+        val error = mutableError.asStateFlow()
+
+        fun join(context: Context, room: Room) {
+            if (mutableCall.value != null) return
+            stopRequested = false
+            mutableCall.value = VoiceCall(room)
+            mutableError.value = null
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, VoiceCallService::class.java))
+            } catch (_: Exception) {
+                mutableCall.value = null
+                mutableError.value = R.string.voice_failed
+            }
+        }
+
+        fun mute() {
+            val call = mutableCall.value ?: return
+            val peer = activeService?.engine ?: return
+            peer.mute(!call.muted)
+            mutableCall.value = call.copy(muted = !call.muted)
+        }
+
+        fun stop(context: Context) {
+            if (mutableCall.value == null) return
+            // a pending start must reach [startForeground] before Android allows stopping it
+            stopRequested = true
+            if (activeService?.foreground == true) {
+                context.stopService(Intent(context, VoiceCallService::class.java))
+            }
+        }
+
+        fun dismissError() { mutableError.value = null }
+    }
+}

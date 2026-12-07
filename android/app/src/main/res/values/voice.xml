@@ -1,0 +1,15 @@
+<resources>
+    <string name="voice_title">Voice</string>
+    <string name="voice_join">Join voice</string>
+    <string name="voice_leave">Leave call</string>
+    <string name="voice_mute">Mute</string>
+    <string name="voice_unmute">Unmute</string>
+    <string name="voice_empty">Nobody is in the call yet</string>
+    <string name="voice_permission">Allow microphone access to join the call</string>
+    <string name="voice_already_joined">Leave your current call before joining another</string>
+    <string name="voice_connecting">Connecting to voice…</string>
+    <string name="voice_failed">Could not connect to the voice call</string>
+    <string name="voice_unavailable">Voice is unavailable in this room</string>
+    <string name="voice_enable">Enable voice</string>
+    <string name="voice_disable">Disable voice</string>
+</resources>

@@ -1,0 +1,216 @@
+package chat.campfire
+
+import android.content.Context
+import android.media.AudioManager
+import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import livekit.org.webrtc.AudioSource
+import livekit.org.webrtc.AudioTrack
+import livekit.org.webrtc.DataChannel
+import livekit.org.webrtc.IceCandidate
+import livekit.org.webrtc.MediaConstraints
+import livekit.org.webrtc.MediaStream
+import livekit.org.webrtc.MediaStreamTrack
+import livekit.org.webrtc.PeerConnection
+import livekit.org.webrtc.PeerConnectionFactory
+import livekit.org.webrtc.RtpTransceiver.RtpTransceiverDirection
+import livekit.org.webrtc.RtpTransceiver.RtpTransceiverInit
+import livekit.org.webrtc.SdpObserver
+import livekit.org.webrtc.SessionDescription
+
+internal enum class VoicePeerState { Connecting, Connected, Disconnected, Failed, Closed }
+
+internal class VoicePeer(context: Context) {
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private var previousAudioMode: Int? = null
+    private var factory: PeerConnectionFactory? = null
+    private var peer: PeerConnection? = null
+    private var source: AudioSource? = null
+    private var microphone: AudioTrack? = null
+    private var closed = false
+    private val firstCandidate = CompletableDeferred<Unit>()
+    private val reflexiveCandidate = CompletableDeferred<Unit>()
+    private val relayCandidate = CompletableDeferred<Unit>()
+    private val connectionState = MutableStateFlow(VoicePeerState.Connecting)
+    val state: StateFlow<VoicePeerState> = connectionState.asStateFlow()
+
+    suspend fun offer(iceServers: List<VoiceIceServer>): String {
+        checkMainThread()
+        check(factory == null && state.value == VoicePeerState.Connecting)
+        if (!initialized) {
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
+            )
+            initialized = true
+        }
+        try {
+            previousAudioMode = audioManager.mode
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            val rtcFactory = PeerConnectionFactory.builder().createPeerConnectionFactory().also { factory = it }
+            val configuration = PeerConnection.RTCConfiguration(iceServers.map { server ->
+                PeerConnection.IceServer.builder(server.urls)
+                    .setUsername(server.username.orEmpty())
+                    .setPassword(server.credential.orEmpty())
+                    .createIceServer()
+            }).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                // android can report initial gathering complete before its wifi adapter appears
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            }
+            val connection = checkNotNull(rtcFactory.createPeerConnection(configuration, observer)).also { peer = it }
+            connection.setAudioPlayout(false)
+            val audioSource = rtcFactory.createAudioSource(MediaConstraints()).also { source = it }
+            val track = rtcFactory.createAudioTrack("microphone", audioSource).also { microphone = it }
+
+            // campfire expects one outgoing audio section followed by one receive section per slot
+            checkNotNull(connection.addTransceiver(
+                track,
+                RtpTransceiverInit(RtpTransceiverDirection.SEND_ONLY, listOf("campfire"))
+            ))
+            repeat(VOICE_SLOT_COUNT) {
+                checkNotNull(connection.addTransceiver(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+                    RtpTransceiverInit(RtpTransceiverDirection.RECV_ONLY)
+                ))
+            }
+            val offer = createOffer(connection)
+            setDescription { connection.setLocalDescription(it, offer) }
+            withTimeoutOrNull(ICE_TIMEOUT_MS) {
+                firstCandidate.await()
+                val usesTurn = iceServers.any { server ->
+                    server.urls.any { url -> url.substringBefore(':').lowercase() in setOf("turn", "turns") }
+                }
+                if (usesTurn) relayCandidate.await()
+                else if (iceServers.isNotEmpty()) reflexiveCandidate.await()
+            }
+            val sdp = checkNotNull(connection.localDescription).description
+            check(sdp.lineSequence().any { it.startsWith("a=candidate:") }) { "No voice ICE candidates" }
+            return sdp
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
+    }
+
+    suspend fun answer(sdp: String, ownSlot: Int) {
+        checkMainThread()
+        require(ownSlot in 0 until VOICE_SLOT_COUNT)
+        val connection = checkNotNull(peer)
+        setDescription { connection.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, sdp)) }
+        connection.transceivers.drop(1).forEachIndexed { index, transceiver ->
+            if (index == ownSlot) transceiver.receiver.track()?.setEnabled(false)
+        }
+        connection.setAudioPlayout(true)
+    }
+
+    fun mute(muted: Boolean) {
+        checkMainThread()
+        microphone?.setEnabled(!muted)
+    }
+
+    fun close() {
+        checkMainThread()
+        if (closed) return
+        closed = true
+        connectionState.value = VoicePeerState.Closed
+        firstCandidate.cancel()
+        reflexiveCandidate.cancel()
+        relayCandidate.cancel()
+        peer?.dispose()
+        peer = null
+        microphone?.dispose()
+        microphone = null
+        source?.dispose()
+        source = null
+        factory?.dispose()
+        factory = null
+        previousAudioMode?.let { mode ->
+            if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) audioManager.mode = mode
+        }
+        previousAudioMode = null
+    }
+
+    private val observer = object : PeerConnection.Observer {
+        override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+            val mapped = when (newState) {
+                PeerConnection.PeerConnectionState.NEW, PeerConnection.PeerConnectionState.CONNECTING ->
+                    VoicePeerState.Connecting
+                PeerConnection.PeerConnectionState.CONNECTED -> VoicePeerState.Connected
+                PeerConnection.PeerConnectionState.DISCONNECTED -> VoicePeerState.Disconnected
+                PeerConnection.PeerConnectionState.FAILED -> VoicePeerState.Failed
+                PeerConnection.PeerConnectionState.CLOSED -> VoicePeerState.Closed
+            }
+            connectionState.update { if (it == VoicePeerState.Closed) it else mapped }
+        }
+
+        override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState) = Unit
+
+        override fun onSignalingChange(newState: PeerConnection.SignalingState) = Unit
+        override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) = Unit
+        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+        override fun onIceCandidate(candidate: IceCandidate) {
+            firstCandidate.complete(Unit)
+            if (" typ srflx" in candidate.sdp) reflexiveCandidate.complete(Unit)
+            if (" typ relay" in candidate.sdp) relayCandidate.complete(Unit)
+        }
+        override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
+        override fun onAddStream(stream: MediaStream) = Unit
+        override fun onRemoveStream(stream: MediaStream) = Unit
+        override fun onDataChannel(channel: DataChannel) = Unit
+        override fun onRenegotiationNeeded() = Unit
+    }
+
+    private suspend fun createOffer(connection: PeerConnection): SessionDescription {
+        val result = CompletableDeferred<SessionDescription>()
+        connection.createOffer(object : DescriptionObserver() {
+            override fun onCreateSuccess(sdp: SessionDescription) {
+                result.complete(sdp)
+            }
+
+            override fun onCreateFailure(reason: String) {
+                result.completeExceptionally(IllegalStateException(reason))
+            }
+        }, MediaConstraints())
+        return withTimeout(SDP_TIMEOUT_MS) { result.await() }
+    }
+
+    private suspend fun setDescription(set: (SdpObserver) -> Unit) {
+        val result = CompletableDeferred<Unit>()
+        set(object : DescriptionObserver() {
+            override fun onSetSuccess() {
+                result.complete(Unit)
+            }
+
+            override fun onSetFailure(reason: String) {
+                result.completeExceptionally(IllegalStateException(reason))
+            }
+        })
+        withTimeout(SDP_TIMEOUT_MS) { result.await() }
+    }
+
+    private open class DescriptionObserver : SdpObserver {
+        override fun onCreateSuccess(sdp: SessionDescription) = Unit
+        override fun onSetSuccess() = Unit
+        override fun onCreateFailure(reason: String) = Unit
+        override fun onSetFailure(reason: String) = Unit
+    }
+
+    private fun checkMainThread() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+    }
+
+    private companion object {
+        const val VOICE_SLOT_COUNT = 4
+        const val ICE_TIMEOUT_MS = 10_000L
+        const val SDP_TIMEOUT_MS = 10_000L
+        var initialized = false
+    }
+}

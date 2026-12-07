@@ -21,6 +21,7 @@ internal class TestCampfireServer : Closeable {
     val signIns = LinkedBlockingQueue<JSONObject>()
     val submissions = LinkedBlockingQueue<RecordedRequest>()
     val downloadedFiles = LinkedBlockingQueue<RecordedRequest>()
+    var signOutDelayMillis = 0L
     val signOuts = LinkedBlockingQueue<RecordedRequest>()
     val subscriptions = LinkedBlockingQueue<Subscription>()
     val confirmSubscriptions = AtomicBoolean(true)
@@ -53,16 +54,17 @@ internal class TestCampfireServer : Closeable {
             return json(JSONObject()).addHeader("Set-Cookie", "$sessionCookie; Path=/; HttpOnly")
         }
         val activeToken = token.get()
-        if (activeToken == null || request.getHeader("Cookie") != "session=$activeToken") {
-            return MockResponse().setResponseCode(401)
+        val authenticated = activeToken != null && request.getHeader("Cookie") == "session=$activeToken"
+        if (request.path == "/api/v1/session" && request.method == "DELETE") {
+            signOuts.add(request)
+            if (!authenticated) return MockResponse().setResponseCode(401)
+            token.compareAndSet(activeToken, null)
+            return MockResponse().setResponseCode(204)
+                .addHeader("Set-Cookie", "session=; Path=/; Max-Age=0")
+                .setHeadersDelay(signOutDelayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
+        if (!authenticated) return MockResponse().setResponseCode(401)
         return when (request.path) {
-            "/api/v1/session" -> {
-                token.compareAndSet(activeToken, null)
-                signOuts.add(request)
-                MockResponse().setResponseCode(204)
-                    .addHeader("Set-Cookie", "session=; Path=/; Max-Age=0")
-            }
             "/api/v1/me" -> json(JSONObject().put("user", author(1, "Reader")))
             "/api/v1/rooms" -> json(JSONObject().put("rooms", JSONArray()
                 .put(JSONObject().put("id", 1).put("name", "General"))
@@ -102,6 +104,8 @@ internal class TestCampfireServer : Closeable {
             else -> MockResponse().setResponseCode(404)
         }
     }
+
+    fun expireSession() { token.set(null) }
 
     private fun acceptMessage(request: RecordedRequest): MockResponse {
         val body = request.body.clone().readUtf8()

@@ -42,7 +42,12 @@ class SessionStore(context: Context) {
     fun clear() { prefs.edit().clear().apply() }
 }
 
-class Api(val origin: String, private val store: SessionStore, initialCookies: List<Cookie> = emptyList()) {
+class Api(
+    val origin: String,
+    private val store: SessionStore,
+    initialCookies: List<Cookie> = emptyList(),
+    private val persistCookies: Boolean = true,
+) {
     private val base = origin.toHttpUrl()
     private var cookies = initialCookies
     private var active = true
@@ -52,19 +57,32 @@ class Api(val origin: String, private val store: SessionStore, initialCookies: L
     internal val imagePreviewLimiter = kotlinx.coroutines.sync.Semaphore(1)
     @Synchronized fun deactivate() { active = false; cookies = emptyList(); avatarCache.clear(); imagePreviewCache.clear(); client.dispatcher.cancelAll(); client.connectionPool.evictAll() }
     @Synchronized fun clearSession() { deactivate(); store.clear() }
+    @Synchronized internal fun beginSignOut(): Api {
+        val revocation = Api(origin, store, cookies, persistCookies = false)
+        clearSession()
+        return revocation
+    }
+
     private fun sameOrigin(url: HttpUrl) = url.scheme == base.scheme && url.host == base.host && url.port == base.port
     private val client = OkHttpClient.Builder().pingInterval(25, java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).cookieJar(object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(this@Api) { if (active && sameOrigin(url)) cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) } else emptyList() }
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) { if (sameOrigin(url)) synchronized(this@Api) {
             if (!active) return
             this@Api.cookies = (this@Api.cookies.filter { old -> cookies.none { it.name == old.name } } + cookies).filter { it.expiresAt > System.currentTimeMillis() }
-            store.save(origin, this@Api.cookies)
+            if (persistCookies) store.save(origin, this@Api.cookies)
         } }
     }).build()
-    fun request(path: String, body: RequestBody? = null, method: String = if (body == null) "GET" else "POST"): String {
+    fun request(
+        path: String,
+        body: RequestBody? = null,
+        method: String = if (body == null) "GET" else "POST",
+        callTimeoutMillis: Long = 0,
+    ): String {
         val url = base.resolve(path) ?: throw ApiFailure(R.string.error_url)
         if (!sameOrigin(url)) throw ApiFailure(R.string.error_origin)
-        return client.newCall(builder(url).method(method, body).build()).execute().use { response ->
+        val call = client.newCall(builder(url).method(method, body).build())
+        if (callTimeoutMillis > 0) call.timeout().timeout(callTimeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return call.execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw responseFailure(response.code, method, url.encodedPath)
             text

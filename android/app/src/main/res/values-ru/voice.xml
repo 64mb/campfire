@@ -1,0 +1,15 @@
+<resources>
+    <string name="voice_title">Голосовой чат</string>
+    <string name="voice_join">Подключиться</string>
+    <string name="voice_leave">Выйти из звонка</string>
+    <string name="voice_mute">Выкл. микрофон</string>
+    <string name="voice_unmute">Вкл. микрофон</string>
+    <string name="voice_empty">В звонке пока никого нет</string>
+    <string name="voice_permission">Разрешите доступ к микрофону, чтобы войти в звонок</string>
+    <string name="voice_already_joined">Чтобы подключиться к другому звонку, выйдите из текущего</string>
+    <string name="voice_connecting">Подключение к голосовому чату…</string>
+    <string name="voice_failed">Не удалось подключиться к звонку</string>
+    <string name="voice_unavailable">Голосовой чат в этой комнате недоступен</string>
+    <string name="voice_enable">Включить голосовой чат</string>
+    <string name="voice_disable">Выключить голосовой чат</string>
+</resources>

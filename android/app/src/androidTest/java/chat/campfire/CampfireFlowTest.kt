@@ -126,9 +126,68 @@ class CampfireFlowTest {
         compose.onNodeWithText("unsent draft").assertDoesNotExist()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         waitForText("General")
+        description(R.string.more_actions).performClick()
         text(R.string.sign_out).performClick()
         text(R.string.sign_in).waitForDisplay()
         assertEquals("DELETE", server.signOuts.awaitItem().method)
+        assertNull(SessionStore(context).load())
+    }
+
+    @Test fun signOutStopsBackgroundMessagesAndAllowsSigningInAgain() {
+        beginSignedIn()
+        val previousCookie = server.sessionCookie
+        startBackgroundMessages()
+
+        description(R.string.more_actions).performClick()
+        text(R.string.sign_out).performClick()
+        text(R.string.sign_in).waitForDisplay()
+        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        compose.waitUntil(10_000) { !BackgroundMode.enabled.value && ongoingNotification() == null }
+        assertNull(SessionStore(context).load())
+        description(R.string.background_mode).assertDoesNotExist()
+        compose.onNodeWithText("General").assertDoesNotExist()
+
+        field(R.string.password).performTextReplacement("password")
+        closeSoftKeyboard()
+        text(R.string.sign_in).performClick()
+        waitForText("General")
+        description(R.string.background_mode).assertIsOff()
+        assertNotEquals(previousCookie, server.sessionCookie)
+        assertEquals(server.origin, SessionStore(context).load()?.first)
+    }
+
+    @Test fun signOutWithExpiredSessionDoesNotShowErrorOrRestoreSession() {
+        beginSignedIn()
+        val previousCookie = server.sessionCookie
+        server.expireSession()
+
+        description(R.string.more_actions).performClick()
+        text(R.string.sign_out).performClick()
+        text(R.string.sign_in).waitForDisplay()
+        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        description(R.string.dismiss).assertDoesNotExist()
+        assertNull(SessionStore(context).load())
+
+        scenario.recreate()
+        scenario.onActivity { activityContext = it }
+        text(R.string.sign_in).waitForDisplay()
+        compose.onNodeWithText("General").assertDoesNotExist()
+        assertNull(SessionStore(context).load())
+    }
+
+    @Test fun signOutClearsSavedSessionBeforeSlowResponse() {
+        beginSignedIn()
+        server.signOutDelayMillis = 2_500
+        val previousCookie = server.sessionCookie
+        description(R.string.more_actions).performClick()
+        text(R.string.sign_out).performClick()
+        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        assertNull(SessionStore(context).load())
+
+        scenario.recreate()
+        scenario.onActivity { activityContext = it }
+        text(R.string.sign_in).waitForDisplay()
+        compose.onNodeWithText("General").assertDoesNotExist()
         assertNull(SessionStore(context).load())
     }
 
