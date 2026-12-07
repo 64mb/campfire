@@ -1,7 +1,10 @@
 package chat.campfire
 
 import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -70,7 +73,7 @@ class VoiceCallIntegrationTest {
                     assertNull(VoiceCallService.error.value)
                     awaitParticipant(api, room, userId, present = false)
 
-                    repeat(2) {
+                    repeat(2) { attempt ->
                         scenario.onActivity { VoiceCallService.join(it, room) }
                         val joined = withTimeout(60_000) {
                             combine(VoiceCallService.call, VoiceCallService.error) { call, error ->
@@ -92,12 +95,22 @@ class VoiceCallIntegrationTest {
                         awaitParticipant(api, room, userId, present = true)
 
                         scenario.moveToState(Lifecycle.State.RESUMED)
-                        scenario.onActivity { activity ->
+                        scenario.onActivity {
                             VoiceCallService.mute()
                             assertFalse(checkNotNull(VoiceCallService.call.value).muted)
-                            VoiceCallService.stop(activity)
+                        }
+                        val manager = context.getSystemService(NotificationManager::class.java)
+                        val notification = manager.activeNotifications.single { it.notification.category == Notification.CATEGORY_CALL }
+                        val leaveAction = notification.notification.actions.single()
+                        if (attempt == 0) {
+                            withTimeout(10_000) {
+                                while (!clickLabel(instrumentation.uiAutomation.rootInActiveWindow, leaveAction.title.toString())) delay(100)
+                            }
+                        } else {
+                            leaveAction.actionIntent.send()
                         }
                         awaitCallStopped()
+                        assertEquals(Lifecycle.State.RESUMED, scenario.state)
                         assertNull(VoiceCallService.error.value)
                         awaitParticipant(api, room, userId, present = false)
                     }
@@ -116,6 +129,16 @@ class VoiceCallIntegrationTest {
                 api.clearSession()
             }
         }
+    }
+
+    private fun clickLabel(node: AccessibilityNodeInfo?, label: String): Boolean {
+        if (node == null) return false
+        if (node.text?.toString() == label) {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null && !target.isClickable) target = target.parent
+            return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        return (0 until node.childCount).any { clickLabel(node.getChild(it), label) }
     }
 
     private suspend fun awaitCallStopped() {
