@@ -57,6 +57,22 @@ The Compose scenarios exercise the foreground activity, document picker results,
 
 The instrumentation suite covers session cookies and sign-out, room history and pagination, text send and retry, attachment upload and download, Action Cable events, background notification controls and navigation, voice signaling, and native audio-only SDP generation.
 
+To exercise voice with release optimizations on a physical device, use a dedicated Rust test
+server and account with an accessible voice-enabled room. The test joins and leaves twice,
+checks mute and background operation and verifies that the server removes the participant.
+The integration APK uses a separate package from the installed app. Run the signaling fixture
+and the other UI tests in the regular integration build.
+
+```sh
+CAMPFIRE_TEST_MINIFIED=1 ./gradlew :app:connectedIntegrationAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=chat.campfire.VoicePeerIntegrationTest,chat.campfire.VoiceCallIntegrationTest \
+  -Pandroid.testInstrumentationRunnerArguments.voiceServer="$VOICE_TEST_SERVER" \
+  -Pandroid.testInstrumentationRunnerArguments.voiceEmail="$VOICE_TEST_EMAIL" \
+  -Pandroid.testInstrumentationRunnerArguments.voicePassword="$VOICE_TEST_PASSWORD"
+```
+
+For a local test server, forward TCP signaling with ADB and advertise a UDP address the phone can reach.
+
 ## Behavior and limits
 
 - Cookies are encrypted using an AES-GCM key held by Android Keystore. Passwords stay in memory only. Android backup is disabled. Signing out clears local credentials immediately and attempts to revoke the server session with a bounded request

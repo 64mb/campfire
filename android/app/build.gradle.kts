@@ -34,6 +34,17 @@ android {
         create("integration") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".integration"
+            if (providers.environmentVariable("CAMPFIRE_TEST_MINIFIED").orNull == "1") {
+                testProguardFiles("integration-test-proguard-rules.pro")
+                isDebuggable = false
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                    "voice-proguard-rules.pro",
+                    "integration-proguard-rules.pro",
+                )
+            }
             matchingFallbacks += "debug"
         }
     }
