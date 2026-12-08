@@ -1,0 +1,63 @@
+name: Desktop packages
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - desktop/**
+      - .github/workflows/desktop.yml
+  pull_request:
+    paths:
+      - desktop/**
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos-arm64
+            files: desktop/dist/*.dmg
+          - runner: ubuntu-24.04
+            target: linux-x86_64
+            files: |
+              desktop/dist/*.deb
+              desktop/dist/*.pkg.tar.zst
+          - runner: windows-2025
+            target: windows-x64
+            files: desktop/dist/*.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.target == 'linux-x86_64'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev pkg-config
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - if: matrix.target == 'macos-arm64'
+        run: bash package-mac.sh
+      - if: matrix.target == 'linux-x86_64'
+        run: bash package-linux.sh
+      - if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Select-String '^version = "([0-9.]+)"$' Cargo.toml).Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force dist
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: campfire-desktop-${{ matrix.target }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error

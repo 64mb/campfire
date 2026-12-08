@@ -1,0 +1,16 @@
+pkgname=campfire-desktop
+pkgver=${VERSION:?set VERSION}
+pkgrel=1
+pkgdesc='Native desktop client for Campfire'
+arch=('x86_64')
+url='https://github.com/64mb/campfire'
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'libx11' 'libxkbcommon')
+options=('!strip' '!debug')
+
+package() {
+  install -Dm755 "$startdir/campfire-desktop" "$pkgdir/usr/bin/campfire-desktop"
+  install -Dm644 "$startdir/campfire.desktop" "$pkgdir/usr/share/applications/campfire-desktop.desktop"
+  install -Dm644 "$startdir/favicon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/campfire-desktop.svg"
+  install -Dm644 "$startdir/MIT-LICENSE" "$pkgdir/usr/share/licenses/campfire-desktop/LICENSE"
+}
