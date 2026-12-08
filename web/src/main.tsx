@@ -445,7 +445,7 @@ function App() {
             </header>
             <nav aria-label={text("Rooms", "Комнаты")}>
               <div class="room-list-head"><h2>{text("Rooms", "Комнаты")}</h2>
-                <CreateRoom text={text} created={id => void loadRooms().then(data => data && openRoom(id)).catch(report)} />
+                <CreateRoom text={text} currentUserId={user()!.id} created={id => void loadRooms().then(data => data && openRoom(id)).catch(report)} />
               </div>
               <For each={rooms().filter(item => item.involvement !== "invisible")}>{item => <Button variant="ghost" class="room-link" aria-current={item.id === selected() ? "page" : undefined}
                 onClick={() => void openRoom(item.id).catch(report)}>
@@ -466,7 +466,7 @@ function App() {
             <header class="chat-head">
               <Button ref={node => { navTrigger = node; }} class="nav-trigger" variant="ghost" size="icon" aria-label={text("Open rooms", "Открыть комнаты")} onClick={openNav}>☰</Button>
               <strong>{room() ? `# ${room()?.name}` : text("Rooms", "Комнаты")}</strong>
-              <Show when={detail()}>{current => <CreateRoom text={text} room={current()} created={id =>
+              <Show when={detail()}>{current => <CreateRoom text={text} currentUserId={user()!.id} room={current()} created={id =>
                 void loadRooms().then(data => data && openRoom(id, false)).catch(report)} removed={() => void loadRooms().then(data => {
                   if (!data) return;
                   const next = firstRoom(data.rooms);

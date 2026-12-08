@@ -145,6 +145,7 @@ export function Settings(props: {
 
 export function CreateRoom(props: {
   text: Text;
+  currentUserId: number;
   created: (roomId: number) => void;
   room?: RoomDetail;
   removed?: () => void;
@@ -164,16 +165,17 @@ export function CreateRoom(props: {
     catch { setError(t("Could not load members.", "Не удалось загрузить участников.")); }
   }
 
+  const includesCreator = () => kind() === "closeds" && !props.room;
+
   async function create(event: SubmitEvent) {
     event.preventDefault();
     if (kind() !== "opens" && !people()) return;
     setBusy(true);
     setError("");
     const data = new FormData(event.currentTarget as HTMLFormElement);
-    const input = {
-      room: { name: data.get("name") },
-      user_ids: data.getAll("user_id").map(Number),
-    };
+    const userIds = new Set(data.getAll("user_id").map(Number));
+    if (includesCreator()) userIds.add(props.currentUserId);
+    const input = { room: { name: data.get("name") }, user_ids: [...userIds] };
     try {
       const room = props.room;
       const response = await api<{ room_id: number }>(`/rooms/${kind()}${room ? `/${room.id}` : ""}`, {
@@ -239,7 +241,11 @@ export function CreateRoom(props: {
         <Show when={kind() !== "directs"}><label>{t("Name", "Название")}<Input name="name" defaultValue={props.room?.name} required /></label></Show>
         <Show when={kind() !== "opens"}><fieldset class="room-people">
           <legend>{t("Members", "Участники")}</legend>
-          <For each={people()}>{person => <label><input type="checkbox" name="user_id" value={person.id} checked={props.room?.members.some(member => member.id === person.id)} /> {person.name}</label>}</For>
+          <For each={people()}>{person => {
+            const creator = () => includesCreator() && person.id === props.currentUserId;
+            return <label><input type="checkbox" name="user_id" value={person.id} disabled={creator()}
+              checked={creator() || props.room?.members.some(member => member.id === person.id)} /> {person.name}</label>;
+          }}</For>
         </fieldset></Show>
         <Button type="submit" disabled={busy() || (kind() !== "opens" && !people())}>{props.room ? t("Save room", "Сохранить комнату") : t("Create", "Создать")}</Button>
       </form>
