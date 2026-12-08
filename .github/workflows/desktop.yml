@@ -47,6 +47,8 @@ jobs:
         run: bash package-mac.sh
       - if: matrix.target == 'linux-x86_64'
         run: bash package-linux.sh
+      - if: matrix.target == 'linux-x86_64'
+        run: bash smoke-linux.sh
       - if: matrix.target == 'windows-x64'
         shell: pwsh
         run: |
