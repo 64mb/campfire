@@ -155,22 +155,22 @@ export function AccountTools(props: {
               <Show when={person.status === "banned"} fallback={<>
                 <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => memberRole(person,
                   person.role === "administrator" ? "member" : "administrator")}>
-                  <Icon name={person.role === "administrator" ? "user" : "shield"} />
+                  <Icon name={person.role === "administrator" ? "user" : "shieldCheck"} size="compact" />
                   {person.role === "administrator" ? t("Make member", "Сделать участником") : t("Make admin", "Сделать администратором")}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" disabled={busy()} onClick={() => {
                   if (confirm(t(`Remove ${person.name} from this server?`, `Удалить ${person.name} с сервера?`))) {
                     void accountChange(`/account/users/${person.id}`, "DELETE");
                   }
-                }}><Icon name="trash" />{t("Remove", "Удалить")}</Button>
+                }}><Icon name="userMinus" size="compact" />{t("Remove", "Удалить")}</Button>
                 <Button type="button" variant="destructive" size="sm" disabled={busy()} onClick={() => {
                   if (confirm(t(`Ban ${person.name} and delete their messages?`, `Заблокировать ${person.name} и удалить его сообщения?`))) {
                     void accountChange(`/users/${person.id}/ban`, "POST");
                   }
-                }}><Icon name="ban" />{t("Ban", "Заблокировать")}</Button>
+                }}><Icon name="ban" size="compact" />{t("Ban", "Заблокировать")}</Button>
               </>}>
                 <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => accountChange(`/users/${person.id}/ban`, "DELETE")}>
-                  <Icon name="check" />{t("Unban", "Разблокировать")}
+                  <Icon name="check" size="compact" />{t("Unban", "Разблокировать")}
                 </Button>
               </Show>
             </div>

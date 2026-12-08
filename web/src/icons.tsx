@@ -17,6 +17,8 @@ const paths = {
   check: "m5 12 4 4L19 6",
   user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   globe: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20m-10-10a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z",
+  at: "M16 8v5a2 2 0 0 0 4 0v-1a8 8 0 1 0-3 6M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  bellOff: "m3 3 18 18M6 9c0 4-2 7-3 7h13m2-4c0-1-.2-2-.2-3a6 6 0 0 0-8-5.7M10 20a2 2 0 0 0 4 0",
   bell: "M6 9a6 6 0 0 1 12 0c0 6 3 7 3 7H3s3-1 3-7Zm4 11a2 2 0 0 0 4 0",
   image: "M3 3h18v18H3zM3 17l5-5 4 4 3-3 6 6M16 8h.01",
   copy: "M8 8h12v12H8zM16 8V4H4v12h4",
@@ -33,6 +35,8 @@ const paths = {
   eye: "M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   eyeOff: "m3 3 18 18M10 6l2-.2c6 0 10 6.2 10 6.2s-1 2-3 3M6 7c-2 2-4 5-4 5s4 6 10 6c1 0 2 0 3-.5",
   bot: "M5 7h14v12H5zM12 3v4M2 11v4m20-4v4M9 12h.01M15 12h.01",
+  userMinus: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm4 5h5",
+  shieldCheck: "M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Zm-3-10 2 2 4-4",
   shield: "M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z",
   file: "M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h8",
   qrCode: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zm11 0h3v3h-3zm7 0v7h-7",
@@ -41,8 +45,8 @@ const paths = {
   download: "M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5",
 } as const;
 
-export function Icon(props: { name: keyof typeof paths }) {
-  return <svg class="ui-icon size-[20px]" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+export function Icon(props: { name: keyof typeof paths; size?: "compact" }) {
+  return <svg class={props.size === "compact" ? "ui-icon size-4" : "ui-icon size-[20px]"} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width={props.name === "more" ? 3 : 1.75} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d={paths[props.name]} />
   </svg>;

@@ -23,7 +23,7 @@ type Text = (en: string, ru: string) => string;
 
 function SettingsSelect<T extends string>(props: {
   label: string;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; icon?: Parameters<typeof Icon>[0]["name"] }[];
   name?: string;
   defaultValue?: T;
   value?: T;
@@ -36,10 +36,13 @@ function SettingsSelect<T extends string>(props: {
       itemToLabel={value => props.options.find(option => option.value === value)?.label ?? ""}
       onValueChange={value => { if (value !== null) props.onValueChange?.(value); }}>
       <SelectTrigger id={id} aria-labelledby={`${id}-label`} class="w-full">
-        <SelectValue />
+        <SelectValue>{state => <>
+          <Show when={props.options.find(option => option.value === state.value)?.icon}>{icon => <Icon name={icon()} />}</Show>
+          {state.label}
+        </>}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <For each={props.options}>{option => <SelectItem value={option.value}>{option.label}</SelectItem>}</For>
+        <For each={props.options}>{option => <SelectItem value={option.value}><Show when={option.icon}>{icon => <Icon name={icon()} />}</Show>{option.label}</SelectItem>}</For>
       </SelectContent>
     </Select>
   </div>;
@@ -263,10 +266,10 @@ export function CreateRoom(props: {
         <SettingsSelect label={t("Room notifications", "Уведомления комнаты")} name="involvement"
           defaultValue={room().involvement || "mentions"}
           options={[
-            { value: "everything", label: t("All messages", "Все сообщения") },
-            { value: "mentions", label: t("Mentions only", "Только упоминания") },
-            { value: "nothing", label: t("Muted", "Без уведомлений") },
-            { value: "invisible", label: t("Hide room", "Скрыть комнату") },
+            { value: "everything", label: t("All messages", "Все сообщения"), icon: "bell" },
+            { value: "mentions", label: t("Mentions only", "Только упоминания"), icon: "at" },
+            { value: "nothing", label: t("Muted", "Без уведомлений"), icon: "bellOff" },
+            { value: "invisible", label: t("Hide room", "Скрыть комнату"), icon: "eyeOff" },
           ]} />
         <Button type="submit" variant="outline"><Icon name="save" />{t("Save notifications", "Сохранить уведомления")}</Button>
       </form>}</Show>
