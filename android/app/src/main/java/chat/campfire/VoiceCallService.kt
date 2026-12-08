@@ -8,11 +8,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -33,12 +39,23 @@ internal data class VoiceCall(
     val connected: Boolean = false,
     val muted: Boolean = false,
     val participants: List<VoiceParticipant> = emptyList(),
+    val output: VoiceOutputState? = null,
 )
 
 internal class VoiceCallService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var engine: VoicePeer? = null
     private var foreground = false
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private var output: VoiceOutputController? = null
+    private var routeTimeout: Job? = null
+    private var observingOutputs = false
+    private var observingRoute = false
+    private val communicationDeviceListener = AudioManager.OnCommunicationDeviceChangedListener { output?.refresh() }
+    private val outputDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { output?.refresh() }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { output?.refresh() }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +101,7 @@ internal class VoiceCallService : Service() {
             val status = client.voiceStatus(roomId)
             if (!status.available || !status.enabled) throw ApiFailure(R.string.voice_unavailable)
             val offer = peer.offer(status.iceServers)
+            startOutputRouting()
             // keep the returned peer identifier for cleanup if the user leaves during signaling
             val joined = withContext(NonCancellable) {
                 client.joinVoice(roomId, offer).also { peerId = it.id }
@@ -135,8 +153,9 @@ internal class VoiceCallService : Service() {
                 R.string.voice_failed
             }
         } finally {
-            peer.close()
             try {
+                runCatching { peer.close() }
+                stopOutputRouting()
                 withContext(NonCancellable) {
                     val id = peerId
                     if (client != null && id != null) runCatching { client.leaveVoice(call.room.id, id) }
@@ -147,6 +166,46 @@ internal class VoiceCallService : Service() {
                 stopSelf()
             }
         }
+    }
+
+    private fun startOutputRouting() {
+        val controller = VoiceOutputController(AndroidVoiceOutputDevices(audio)) { state ->
+            mutableCall.value = mutableCall.value?.copy(output = state)
+        }
+        output = controller
+        if (runCatching { audio.registerAudioDeviceCallback(outputDeviceCallback, Handler(Looper.getMainLooper())) }.isSuccess) {
+            observingOutputs = true
+        }
+        if (runCatching { audio.addOnCommunicationDeviceChangedListener(mainExecutor, communicationDeviceListener) }.isSuccess) {
+            observingRoute = true
+        }
+        controller.refresh()
+    }
+
+    private fun stopOutputRouting() {
+        val controller = output ?: return
+        output = null
+        routeTimeout?.cancel()
+        routeTimeout = null
+        if (observingOutputs) runCatching { audio.unregisterAudioDeviceCallback(outputDeviceCallback) }
+        if (observingRoute) runCatching { audio.removeOnCommunicationDeviceChangedListener(communicationDeviceListener) }
+        observingOutputs = false
+        observingRoute = false
+        runCatching { controller.close() }
+        mutableCall.value = mutableCall.value?.copy(output = null)
+    }
+
+    private fun setOutput(id: Int?): Boolean {
+        val controller = output ?: return false
+        if (!controller.select(id)) return false
+        routeTimeout?.cancel()
+        routeTimeout = id?.let { requested ->
+            scope.launch {
+                delay(8_000)
+                if (controller.expire(requested)) mutableError.value = R.string.voice_output_failed
+            }
+        }
+        return true
     }
 
     private fun notification(call: VoiceCall): Notification {
@@ -168,7 +227,8 @@ internal class VoiceCallService : Service() {
 
     override fun onDestroy() {
         activeService = null
-        engine?.close()
+        runCatching { engine?.close() }
+        stopOutputRouting()
         if (engine == null) mutableCall.value = null
         scope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -210,6 +270,8 @@ internal class VoiceCallService : Service() {
             peer.mute(!call.muted)
             mutableCall.value = call.copy(muted = !call.muted)
         }
+
+        fun selectOutput(id: Int?): Boolean = activeService?.setOutput(id) == true
 
         fun stop(context: Context) {
             if (mutableCall.value == null) return

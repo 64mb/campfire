@@ -2,6 +2,14 @@
     <string name="voice_title">Voice</string>
     <string name="voice_join">Join voice</string>
     <string name="voice_leave">Leave call</string>
+    <string name="voice_output">Audio output</string>
+    <string name="voice_output_system">System default</string>
+    <string name="voice_output_speaker">Phone speaker</string>
+    <string name="voice_output_earpiece">Earpiece</string>
+    <string name="voice_output_bluetooth">Bluetooth</string>
+    <string name="voice_output_wired">Wired audio</string>
+    <string name="voice_output_device">%1$s: %2$s</string>
+    <string name="voice_output_failed">Could not switch audio output</string>
     <string name="voice_mute">Mute</string>
     <string name="voice_unmute">Unmute</string>
     <string name="voice_empty">Nobody is in the call yet</string>

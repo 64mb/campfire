@@ -84,6 +84,19 @@ class VoiceCallIntegrationTest {
                         assertEquals(room.id, joined?.room?.id)
                         assertFalse(checkNotNull(joined).muted)
                         awaitParticipant(api, room, userId, present = true)
+                        val outputs = checkNotNull(joined.output).devices
+                        val speaker = outputs.firstOrNull { it.kind == VoiceOutputKind.Speaker }
+                        val earpiece = outputs.firstOrNull { it.kind == VoiceOutputKind.Earpiece }
+                        if (speaker != null && earpiece != null) {
+                            for (device in listOf(speaker, earpiece)) {
+                                scenario.onActivity { assertTrue(VoiceCallService.selectOutput(device.id)) }
+                                withTimeout(5_000) {
+                                    VoiceCallService.call.first { it?.output?.activeId == device.id }
+                                }
+                            }
+                            scenario.onActivity { assertTrue(VoiceCallService.selectOutput(null)) }
+                            assertNull(checkNotNull(VoiceCallService.call.value?.output).selectedId)
+                        }
 
                         scenario.onActivity { VoiceCallService.mute() }
                         assertTrue(checkNotNull(VoiceCallService.call.value).muted)
@@ -133,7 +146,7 @@ class VoiceCallIntegrationTest {
 
     private fun clickLabel(node: AccessibilityNodeInfo?, label: String): Boolean {
         if (node == null) return false
-        if (node.text?.toString() == label) {
+        if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
             var target: AccessibilityNodeInfo? = node
             while (target != null && !target.isClickable) target = target.parent
             return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true

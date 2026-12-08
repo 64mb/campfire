@@ -2,6 +2,14 @@
     <string name="voice_title">Голосовой чат</string>
     <string name="voice_join">Подключиться</string>
     <string name="voice_leave">Выйти из звонка</string>
+    <string name="voice_output">Вывод звука</string>
+    <string name="voice_output_system">По умолчанию</string>
+    <string name="voice_output_speaker">Громкая связь</string>
+    <string name="voice_output_earpiece">Разговорный динамик</string>
+    <string name="voice_output_bluetooth">Bluetooth</string>
+    <string name="voice_output_wired">Проводное устройство</string>
+    <string name="voice_output_device">%1$s: %2$s</string>
+    <string name="voice_output_failed">Не удалось переключить вывод звука</string>
     <string name="voice_mute">Выкл. микрофон</string>
     <string name="voice_unmute">Вкл. микрофон</string>
     <string name="voice_empty">В звонке пока никого нет</string>

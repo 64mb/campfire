@@ -2,17 +2,22 @@ package chat.campfire
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -156,10 +165,61 @@ internal fun ActiveVoiceCall() {
                 }
                 Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
-            TextButton(enabled = active.connected, onClick = VoiceCallService::mute) {
-                Text(stringResource(if (active.muted) R.string.voice_unmute else R.string.voice_mute))
+            val output = active.output
+            if (active.connected && output != null && output.devices.isNotEmpty()) VoiceOutputMenu(output)
+            IconButton(enabled = active.connected, onClick = VoiceCallService::mute) {
+                Icon(
+                    painterResource(if (active.muted) R.drawable.ic_mic_off else R.drawable.ic_mic),
+                    contentDescription = stringResource(if (active.muted) R.string.voice_unmute else R.string.voice_mute),
+                )
             }
-            TextButton(onClick = { VoiceCallService.stop(context) }) { Text(stringResource(R.string.voice_leave)) }
+            IconButton(onClick = { VoiceCallService.stop(context) }) {
+                Icon(painterResource(R.drawable.ic_call_end), contentDescription = stringResource(R.string.voice_leave))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceOutputMenu(output: VoiceOutputState) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    fun select(id: Int?) {
+        open = false
+        if (!VoiceCallService.selectOutput(id)) {
+            Toast.makeText(context, R.string.voice_output_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_voice_output), contentDescription = stringResource(R.string.voice_output))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.voice_output_system)) },
+                leadingIcon = { RadioButton(selected = output.selectedId == null, onClick = null) },
+                onClick = { select(null) },
+                modifier = Modifier.semantics { role = Role.RadioButton; selected = output.selectedId == null },
+            )
+            output.devices.forEach { device ->
+                val kind = stringResource(when (device.kind) {
+                    VoiceOutputKind.Speaker -> R.string.voice_output_speaker
+                    VoiceOutputKind.Earpiece -> R.string.voice_output_earpiece
+                    VoiceOutputKind.Bluetooth -> R.string.voice_output_bluetooth
+                    VoiceOutputKind.Wired -> R.string.voice_output_wired
+                })
+                val label = if (device.name.isBlank()) kind else stringResource(R.string.voice_output_device, kind, device.name)
+                DropdownMenuItem(
+                    text = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { RadioButton(selected = device.id == output.selectedId && device.id == output.activeId, onClick = null) },
+                    onClick = { select(device.id) },
+                    modifier = Modifier.semantics {
+                        role = Role.RadioButton
+                        selected = device.id == output.selectedId && device.id == output.activeId
+                    },
+                )
+            }
         }
     }
 }

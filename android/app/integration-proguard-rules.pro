@@ -8,6 +8,9 @@
 -keep class chat.campfire.SessionStore { *; }
 -keep class chat.campfire.Room { *; }
 -keep class chat.campfire.VoiceCall { *; }
+-keep class chat.campfire.VoiceOutput { *; }
+-keep class chat.campfire.VoiceOutputState { *; }
+-keep enum chat.campfire.VoiceOutputKind { *; }
 -keep class chat.campfire.VoiceCallService { *; }
 -keep class chat.campfire.VoiceCallService$Companion { *; }
 -keep class chat.campfire.VoiceApiKt { *; }
