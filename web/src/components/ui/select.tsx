@@ -116,7 +116,7 @@ const SelectItem = (
       )}
     >
       <SdkSelectItemText class="flex flex-1 gap-2 shrink-0 whitespace-nowrap">
-        {props.children}
+        {props.children == null || typeof props.children === "string" ? props.children : () => props.children}
       </SdkSelectItemText>
       <SdkSelectItemIndicator class="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
         <svg

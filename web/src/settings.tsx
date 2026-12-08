@@ -42,7 +42,7 @@ function SettingsSelect<T extends string>(props: {
         </>}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <For each={props.options}>{option => <SelectItem value={option.value}><Show when={option.icon}>{icon => <Icon name={icon()} />}</Show>{option.label}</SelectItem>}</For>
+        <For each={props.options}>{option => <SelectItem value={option.value} label={option.label}><Show when={option.icon}>{icon => <Icon name={icon()} />}</Show>{option.label}</SelectItem>}</For>
       </SelectContent>
     </Select>
   </div>;
