@@ -129,6 +129,10 @@ pub struct Booted {
 /// Boots the app from `config`: prepares the database, restores the reference's boot-time
 /// side effects, and builds the HTTP stack. Must run inside a Tokio runtime.
 pub async fn boot(config: Config) -> anyhow::Result<Booted> {
+    anyhow::ensure!(
+        !config.solid_web || campfire_assets::web_shell().is_some(),
+        "CAMPFIRE_SOLID_WEB requires a build with CAMPFIRE_WEB_DIST"
+    );
     config.storage.create_dirs()?;
     let secrets = Arc::new(Secrets::new(&config.secret_key_base));
     let clock = campfire_kit::clock::from_env()?;
@@ -205,11 +209,12 @@ async fn open_database(config: &Config, clock: SharedClock, jobs: jobs::Jobs, ri
 /// The HTTP service: public files, then `/cable`, then the Rails route table.
 fn router(app: &App, kit: Kit) -> Router {
     let dispatch = || axum::routing::any(campfire_kit::action(dispatch_with_fragment_cache));
+    let solid_web = app.config.solid_web;
     let routes = Router::new()
         .merge(app.cable.router::<Kit>(campfire_cable::protocol::DEFAULT_MOUNT_PATH))
         .route("/", dispatch())
         .route("/{*path}", dispatch())
-        .layer(axum::middleware::from_fn(public_files));
+        .layer(axum::middleware::from_fn(move |request, next| public_files(solid_web, request, next)));
     // config.ru: `use Rack::Deflater` around the whole app.
     campfire_kit::app(routes, kit)
         .layer(axum::middleware::from_fn(campfire_kit::deflater::deflater))
@@ -224,12 +229,40 @@ async fn dispatch_with_fragment_cache(c: &mut Ctx) -> campfire_kit::Result {
     Scoped::new(cache, controllers::dispatch(c)).await
 }
 
-/// `ActionDispatch::Static`: serve `public/` (including digested `/assets`) before routing.
-async fn public_files(request: axum::extract::Request, next: Next) -> axum::response::Response {
-    match static_response(&request) {
+/// Serve embedded public files and the opt-in Solid shell before the controller table
+async fn public_files(solid_web: bool, request: axum::extract::Request, next: Next) -> axum::response::Response {
+    let response = static_response(&request).or_else(|| if solid_web { solid_web_shell(&request) } else { None });
+    match response {
         Some(response) => response,
         None => next.run(request).await,
     }
+}
+
+fn solid_web_shell(request: &axum::extract::Request) -> Option<axum::response::Response> {
+    use axum::http::{HeaderValue, Method, header};
+
+    let path = request.uri().path();
+    let path = path.strip_suffix('/').filter(|path| !path.is_empty()).unwrap_or(path);
+    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    let room_entry = path.strip_prefix("/rooms/").is_some_and(|parts| match parts.split_once("/messages/") {
+        Some((room, message)) => numeric(room) && numeric(message),
+        None => numeric(parts),
+    });
+    let entry = matches!(path, "/" | "/first_run" | "/session/new")
+        || room_entry
+        || path.strip_prefix("/join/").is_some_and(|code| !code.is_empty() && !code.contains('/'));
+    if !matches!(*request.method(), Method::GET | Method::HEAD) || !entry {
+        return None;
+    }
+
+    let shell = campfire_assets::web_shell()?;
+    let body = if request.method() == Method::HEAD { axum::body::Body::empty() } else { axum::body::Body::from(shell) };
+    let mut response = axum::response::Response::new(body);
+    response.headers_mut().extend(campfire_kit::app::rails_default_headers());
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(shell.len()));
+    Some(response)
 }
 
 fn static_response(request: &axum::extract::Request) -> Option<axum::response::Response> {

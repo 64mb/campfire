@@ -1,4 +1,4 @@
-# The Rust app image (Dockerfile) builds from Cargo.toml, Cargo.lock, crates/ and the parts of the
+# The app image (Dockerfile) builds from Cargo.toml, Cargo.lock, crates/, web/ and the parts of the
 # reference/ submodule that crates/assets/build.rs embeds (app/assets, app/javascript, vendor,
 # public, config). Everything else stays out of the build context.
 
@@ -16,6 +16,8 @@
 /CLAUDE.md
 /Dockerfile
 /.dockerignore
+/web/node_modules
+/web/dist
 
 # crates: test data isn't compiled into the binary
 /crates/*/target

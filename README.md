@@ -102,6 +102,19 @@ An administrator can enable voice from the room header. Room members can then jo
 up to four participants. The call stays open while navigating Campfire, and each user has one
 connection per room. Browser microphone permission is required. Audio is relayed in memory.
 
+The browser requests mono capture, automatic gain control, noise suppression and echo
+cancellation. When the microphone track supports it, echo cancellation includes other
+system playback. The browser divides voice playback gain by the number of remote participants
+reported in the room so overlapping streams have room to sum. A single remote stream plays
+at full gain. Safari on iOS ignores web audio-element volume changes, so it plays each
+stream at the device's playback level. See the [Safari audio guide](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/Using_HTML5_Audio_Video/Device-SpecificConsiderations/Device-SpecificConsiderations.html).
+
+In a 48 kHz sample-domain check with one second of tones at 503, 719 and 983 Hz and a
+peak of 0.8 per stream, the sum exceeded full scale at 12,746 samples with two streams and
+15,194 with three at the old gain. It exceeded full scale at zero samples with the new gain.
+This check covers the gain calculation. Acoustic echo and perceived voice quality still need
+measurement on real devices.
+
 Optional `CAMPFIRE_VOICE_STUN_URL` supplies a browser STUN server. Set
 `CAMPFIRE_VOICE_TURN_BIND` and `CAMPFIRE_VOICE_TURN_ADVERTISE` to enable the built-in UDP
 TURN listener, and publish its advertised port as UDP too. TURN credentials are issued to
@@ -110,12 +123,24 @@ path. See the [design notes](docs/voice-research.md).
 
 ## Known differences
 
+- Set `CAMPFIRE_SOLID_WEB=true` to serve the embedded Solid interface on the home,
+  room, message, sign-in, first-run and invitation pages. The production image includes the
+  client. For local builds, run `npm ci` and `npm run build` in `web/`, then set
+  `CAMPFIRE_WEB_DIST` to the absolute path of `web/dist` when running Cargo. The
+  client shell is served with `Cache-Control: no-store`, and its hashed assets use
+  immutable caching. On seven cold Chromium loads of the same authenticated test
+  room through the local Rust HTTP proxy, median time to the first visible message
+  went from 124 ms to 97 ms. Resource transfer fell from 1,004 KiB to 112 KiB and
+  requests from 158 to 13. These measurements use a small local fixture and
+  exclude network latency and the initial HTML transfer.
+
 - The web interface selects English or Russian from the browser's language preferences.
   Its flag menu saves an explicit language choice in a browser cookie. Password fields on
   sign-in, registration and profile forms have a visibility button.
 
 - Existing rooms can optionally host browser audio calls through the built-in WebRTC SFU.
-  Room settings are stored in a separate additive SQLite table
+  Room settings are stored in a separate additive SQLite table.
+  Browser calls request microphone processing and reserve playback headroom for overlapping voices.
 
 
 - The web interface uses a neutral light/dark palette, a wider conversation area, a compact

@@ -204,7 +204,7 @@ pub async fn find_session_by_cookie(c: &Ctx) -> Result<Option<Session>> {
 
 /// `require_authentication`: `restore_authentication || bot_authentication || request_authentication`.
 pub async fn require_authentication(c: &mut Ctx) -> Result<()> {
-    if restore_authentication(c).await? || bot_authentication(c).await? {
+    if restore_authentication(c).await? || (!crate::controllers::web_api::requested(c) && bot_authentication(c).await?) {
         return Ok(());
     }
     request_authentication(c)
@@ -241,6 +241,9 @@ pub async fn bot_authentication(c: &mut Ctx) -> Result<bool> {
 
 /// `request_authentication`: remember where we were, then off to sign in.
 pub fn request_authentication(c: &mut Ctx) -> Result<()> {
+    if crate::controllers::web_api::requested(c) {
+        return halt(crate::controllers::mobile::render(c, StatusCode::UNAUTHORIZED, serde_json::json!({"error":"unauthorized"}))?);
+    }
     let url = c.request.url();
     c.session().insert("return_to_after_authenticating", url);
     let location = c.url_for(&campfire_routes::new_session());
@@ -250,6 +253,9 @@ pub fn request_authentication(c: &mut Ctx) -> Result<()> {
 /// `redirect_signed_in_user_to_root`
 pub fn redirect_signed_in_user_to_root(c: &mut Ctx) -> Result<()> {
     if signed_in(c) {
+        if crate::controllers::web_api::requested(c) {
+            return halt(crate::controllers::mobile::render(c, StatusCode::CONFLICT, serde_json::json!({"error":"already_signed_in"}))?);
+        }
         let root = c.url_for(&campfire_routes::root());
         return halt(c.redirect_to(&root)?);
     }

@@ -27,6 +27,7 @@
 # previewable there.
 
 ARG RUST_VERSION=1.98.1
+ARG NODE_VERSION=24.15.0
 ARG DEBIAN_RELEASE=trixie
 ARG DEBIAN_MEDIA_SNAPSHOT=20260901T000000Z
 ARG LIBVIPS_VERSION=8.16.1-1+deb13u1
@@ -115,6 +116,17 @@ ENV LIBRARY_PATH=/opt/vips/lib \
 RUN rustup component add clippy rustfmt
 
 
+# Build the Solid client without adding Node to the runtime image.
+FROM docker.io/library/node:${NODE_VERSION}-trixie-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,id=campfire-npm,target=/root/.npm npm ci
+COPY web .
+COPY crates/assets/overrides/voice_session.js /src/crates/assets/overrides/voice_session.js
+COPY crates/assets/vendor/lexxy/app/assets/stylesheets /src/crates/assets/vendor/lexxy/app/assets/stylesheets
+RUN npm run build
+
+
 # Build the binary against the libvips above.
 FROM media-base AS build
 COPY --from=vips /opt/vips /opt/vips
@@ -129,6 +141,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # crates/assets/build.rs digests and embeds the reference's assets and public/ at build time.
 COPY reference reference
+COPY --from=web /src/web/dist /src/web/dist
+ENV CAMPFIRE_WEB_DIST=/src/web/dist
 
 RUN --mount=type=cache,id=campfire-rust-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=campfire-rust-target,target=/src/target \

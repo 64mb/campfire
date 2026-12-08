@@ -32,5 +32,8 @@ pub async fn create(c: &mut Ctx) -> Result {
     web_push::deliver_test_notification(&Network::system(), web_push.vapid(), &subscription, badge, &location)
         .await
         .map_err(|error| Error::internal(anyhow::anyhow!("{error:?}")))?;
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     c.redirect_to(&location)
 }

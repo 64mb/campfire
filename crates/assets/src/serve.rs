@@ -9,6 +9,7 @@ use crate::embedded;
 
 /// The last `config.public_file_server.headers` assignment in production.rb wins.
 const CACHE_CONTROL: &str = "public, max-age=2592000";
+const WEB_ASSET_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
 /// Rack::Files::MULTIPART_BOUNDARY
 const MULTIPART_BOUNDARY: &str = "AaB03x";
@@ -48,22 +49,23 @@ pub fn serve(request: &StaticRequest) -> Option<StaticResponse> {
     if request.method != "GET" && request.method != "HEAD" {
         return None;
     }
-    let (body, content_headers) = find_file(request.path, request.accept_encoding.unwrap_or(""))?;
-    Some(serve_file(request, body, content_headers))
+    let path = clean_path(request.path)?;
+    let (body, content_headers) = find_file(&path, request.accept_encoding.unwrap_or(""))?;
+    let cache_control = if path.starts_with(b"/web-assets/") { WEB_ASSET_CACHE_CONTROL } else { CACHE_CONTROL };
+    Some(serve_file(request, body, content_headers, cache_control))
 }
 
 type ContentHeaders = Vec<(&'static str, String)>;
 
-fn find_file(path_info: &str, accept_encoding: &str) -> Option<(&'static [u8], ContentHeaders)> {
-    let path = clean_path(path_info)?;
-    let extname = file_extname(&path);
+fn find_file(path: &[u8], accept_encoding: &str) -> Option<(&'static [u8], ContentHeaders)> {
+    let extname = file_extname(path);
     let content_type = mime_type(extname);
 
-    let mut candidates = vec![(path.clone(), content_type.unwrap_or("text/plain"))];
+    let mut candidates = vec![(path.to_vec(), content_type.unwrap_or("text/plain"))];
     // Only paths without a resolvable extension also try .html and /index.html.
     if content_type.is_none() && extname != b".html" {
-        candidates.push(([path.as_slice(), b".html"].concat(), "text/html"));
-        candidates.push(([path.as_slice(), b"/index.html"].concat(), "text/html"));
+        candidates.push(([path, b".html"].concat(), "text/html"));
+        candidates.push(([path, b"/index.html"].concat(), "text/html"));
     }
 
     candidates.into_iter().find_map(|(path, content_type)| try_files(&path, content_type, accept_encoding))
@@ -89,7 +91,7 @@ fn try_files(path: &[u8], content_type: &'static str, accept_encoding: &str) -> 
 }
 
 /// Rack::Files#serving, then FileHandler#serve's `headers.update(content_headers)`.
-fn serve_file(request: &StaticRequest, file: &'static [u8], content_headers: ContentHeaders) -> StaticResponse {
+fn serve_file(request: &StaticRequest, file: &'static [u8], content_headers: ContentHeaders, cache_control: &str) -> StaticResponse {
     let last_modified = embedded::BUILT_AT;
     if request.if_modified_since == Some(last_modified) {
         return StaticResponse { status: 304, headers: Vec::new(), body: Body::Borrowed(b"") };
@@ -99,7 +101,7 @@ fn serve_file(request: &StaticRequest, file: &'static [u8], content_headers: Con
     let mut headers: Vec<(&'static str, String)> = vec![
         ("last-modified", last_modified.to_string()),
         ("content-type", String::new()), // replaced by the content headers below
-        ("Cache-Control", CACHE_CONTROL.to_string()),
+        ("Cache-Control", cache_control.to_string()),
     ];
     let mut status = 200;
     let mut body: Body = Body::Borrowed(file);

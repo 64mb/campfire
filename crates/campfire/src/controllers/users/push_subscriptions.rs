@@ -21,10 +21,25 @@ use crate::integrations::net::{Network, guard};
 
 pub async fn index(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default()).await?;
-    c.respond_to(&[&format::HTML])?;
     let user_id = concerns::require_current_user(c)?.id;
     let subscriptions = c.app().read(move |conn| PushSubscription::for_user(conn, user_id)).await?;
     let push_subscriptions: Vec<_> = subscriptions.iter().map(presenters::accounts::push_subscription).collect();
+    if crate::controllers::web_api::requested(c) {
+        let subscriptions = push_subscriptions
+            .iter()
+            .map(|subscription| {
+                serde_json::json!({
+                    "id":subscription.id,
+                    "endpoint":subscription.endpoint,
+                    "browser":subscription.browser,
+                    "version":subscription.version,
+                    "platform":subscription.platform,
+                })
+            })
+            .collect::<Vec<_>>();
+        return crate::controllers::mobile::render(c, StatusCode::OK, serde_json::json!({"subscriptions":subscriptions}));
+    }
+    c.respond_to(&[&format::HTML])?;
     framed_page!(c, StatusCode::OK, |ctx| users::PushSubscriptionsIndex { ctx, push_subscriptions: push_subscriptions.clone() }).await
 }
 
@@ -33,6 +48,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default()).await?;
     let user_id = concerns::require_current_user(c)?.id;
     let params = push_subscription_params(c)?;
+    let success = if crate::controllers::web_api::requested(c) { StatusCode::NO_CONTENT } else { StatusCode::OK };
 
     let existing = {
         let params = params.clone();
@@ -44,7 +60,7 @@ pub async fn create(c: &mut Ctx) -> Result {
             if validate(&subscription).await.is_empty() {
                 let id = subscription.id;
                 c.app().write(move |tx| presenters::accounts::touch(tx.conn(), "push_subscriptions", id, tx.now())).await?;
-                Ok(c.head(StatusCode::OK))
+                Ok(c.head(success))
             } else {
                 Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY))
             }
@@ -65,7 +81,7 @@ pub async fn create(c: &mut Ctx) -> Result {
                 .write(move |tx| PushSubscription::create(tx, &subscription, &|host| resolved.get(host).cloned().flatten()))
                 .await;
             match result {
-                Ok(_) => Ok(c.head(StatusCode::OK)),
+                Ok(_) => Ok(c.head(success)),
                 Err(campfire_db::Error::RecordInvalid(_)) => Ok(c.head(StatusCode::UNPROCESSABLE_ENTITY)),
                 Err(error) => Err(Error::internal(error)),
             }
@@ -85,6 +101,9 @@ pub async fn destroy(c: &mut Ctx) -> Result {
                 Err(error) => Err(error),
             })
             .await?;
+    }
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
     }
     let location = c.url_for(&campfire_routes::user_push_subscriptions());
     c.redirect_to(&location)

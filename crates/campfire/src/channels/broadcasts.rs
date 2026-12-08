@@ -68,10 +68,10 @@ impl Broadcasts {
         Self { server }
     }
 
-    fn mobile_message(&self, room: &Room, message: &Message) {
+    fn mobile_message(&self, room: &Room, message_id: i64) {
         self.server.broadcast(
             &super::mobile_room::stream_name(room.id),
-            &serde_json::json!({"type":"messages_changed","room_id":room.id,"message_id":message.id}),
+            &serde_json::json!({"type":"messages_changed","room_id":room.id,"message_id":message_id}),
         );
     }
 
@@ -94,7 +94,7 @@ impl Broadcasts {
     /// unread stream (`room.memberships.pluck(:user_id)`). Used by MessagesController#create,
     /// Webhook replies, and `Messages::ByBotsController`.
     pub fn message_create(&self, conn: &Connection, room: &Room, message: &Message, partials: &dyn Partials) -> campfire_db::Result<()> {
-        self.mobile_message(room, message);
+        self.mobile_message(room, message.id);
         let html = partials.message(message);
         self.to(&Self::room_messages(room), Action::Append, &room_dom_id(room, MESSAGES), Some(&html), &[]);
         self.unread_room(conn, room)
@@ -115,14 +115,14 @@ impl Broadcasts {
 
     /// `message.broadcast_remove`: MessagesController#destroy and `User#remove_banned_content`.
     pub fn message_remove(&self, room: &Room, message: &Message) {
-        self.mobile_message(room, message);
+        self.mobile_message(room, message.id);
         self.to(&Self::room_messages(room), Action::Remove, &message_dom_id(message, None), None, &[]);
     }
 
     /// MessagesController#update: replace `[message, :presentation]` with
     /// `messages/_presentation`, keeping the scroll position.
     pub fn message_replace(&self, room: &Room, message: &Message, partials: &dyn Partials) {
-        self.mobile_message(room, message);
+        self.mobile_message(room, message.id);
         let html = partials.message_presentation(message);
         let target = message_dom_id(message, Some("presentation"));
         self.to(&Self::room_messages(room), Action::Replace, &target, Some(&html), MAINTAIN_SCROLL);
@@ -132,6 +132,7 @@ impl Broadcasts {
 
     /// `broadcast_create`: append to `boosts_message_<client_message_id>`.
     pub fn boost_create(&self, room: &Room, message: &Message, boost: &Boost, partials: &dyn Partials) {
+        self.mobile_message(room, message.id);
         let html = partials.boost(boost);
         let target = format!("boosts_message_{}", message.client_message_id);
         self.to(&Self::room_messages(room), Action::Append, &target, Some(&html), MAINTAIN_SCROLL);
@@ -139,7 +140,16 @@ impl Broadcasts {
 
     /// `broadcast_remove`: `dom_id(boost)`.
     pub fn boost_remove(&self, room: &Room, boost: &Boost) {
+        self.mobile_message(room, boost.message_id);
         self.to(&Self::room_messages(room), Action::Remove, &dom_id("boost", boost.id, None), None, &[]);
+    }
+
+    pub fn member_rooms_changed(&self, user_id: i64) {
+        self.rooms_changed(&super::rooms_list::member_stream(user_id));
+    }
+
+    fn rooms_changed(&self, stream: &str) {
+        self.server.broadcast(stream, &serde_json::json!({"type":"rooms_changed"}));
     }
 
     // The sidebar's room lists (users/sidebars/show.html.erb streams from `:rooms` and
@@ -152,6 +162,7 @@ impl Broadcasts {
 
     /// Rooms::OpensController#create: prepend to everyone's `shared_rooms`.
     pub fn open_room_create(&self, room: &Room, partials: &dyn Partials) {
+        self.rooms_changed(super::rooms_list::OPEN_ROOMS_STREAM);
         let html = partials.shared_room(room);
         self.to(&[ROOMS.to_string()], Action::Prepend, "shared_rooms", Some(&html), &[]);
     }
@@ -160,6 +171,7 @@ impl Broadcasts {
     /// an open room (`becomes!(Rooms::Open)`), so the target names that class even when the
     /// room was closed before.
     pub fn open_room_update(&self, room: &Room, partials: &dyn Partials) {
+        self.rooms_changed(super::rooms_list::OPEN_ROOMS_STREAM);
         let html = partials.shared_room(room);
         self.to(&[ROOMS.to_string()], Action::Replace, &room_dom_id(room, "list"), Some(&html), &[]);
     }
@@ -169,6 +181,7 @@ impl Broadcasts {
     pub fn closed_room_create(&self, conn: &Connection, room: &Room, partials: &dyn Partials) -> campfire_db::Result<()> {
         let html = partials.shared_room(room);
         for user_id in room.user_ids(conn)? {
+            self.member_rooms_changed(user_id);
             self.to(&Self::user_rooms(user_id), Action::Prepend, "shared_rooms", Some(&html), &[]);
         }
         Ok(())
@@ -180,6 +193,7 @@ impl Broadcasts {
         let html = partials.shared_room(room);
         let target = room_dom_id(room, "list");
         for user_id in room.user_ids(conn)? {
+            self.member_rooms_changed(user_id);
             self.to(&Self::user_rooms(user_id), Action::Replace, &target, Some(&html), &[]);
         }
         Ok(())
@@ -189,6 +203,7 @@ impl Broadcasts {
     /// `direct_rooms`, rendered per membership.
     pub fn direct_room_create(&self, conn: &Connection, room: &Room, partials: &dyn Partials) -> campfire_db::Result<()> {
         for membership in room.memberships(conn)? {
+            self.member_rooms_changed(membership.user_id);
             let html = partials.direct_room(&membership);
             self.to(&Self::user_rooms(membership.user_id), Action::Prepend, "direct_rooms", Some(&html), &[]);
         }
@@ -206,6 +221,7 @@ impl Broadcasts {
         previous: Option<Involvement>,
         partials: &dyn Partials,
     ) -> Result<(), NilInquiry> {
+        self.member_rooms_changed(membership.user_id);
         if room.direct() {
             return Ok(());
         }

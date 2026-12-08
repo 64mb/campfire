@@ -31,6 +31,9 @@ pub async fn update(c: &mut Ctx) -> Result {
     match user {
         Some(user) => {
             concerns::start_new_session_for(c, user).await?;
+            if crate::controllers::web_api::requested(c) {
+                return crate::controllers::mobile::user_response(c);
+            }
             let location = concerns::post_authenticating_url(c);
             c.redirect_to(&location)
         }

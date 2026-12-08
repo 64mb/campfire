@@ -19,6 +19,9 @@ pub async fn show(c: &mut Ctx) -> Result {
         kind: room_kind(room.room_type),
         involvement: membership.involvement.map(|i| i.name().to_string()).unwrap_or_default(),
     };
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::mobile::render(c, StatusCode::OK, serde_json::json!({"involvement":involvement.involvement}));
+    }
     page::content(c, StatusCode::OK, |ctx| InvolvementShow { ctx, involvement: &involvement }.render()).await
 }
 
@@ -40,6 +43,9 @@ pub async fn update(c: &mut Ctx) -> Result {
     let partials = render_shared_room(c, &room).await?;
     c.app().broadcasts.involvement_change(&room, &membership, previous, &partials).map_err(Error::internal)?;
 
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let url = c.url_for(&campfire_routes::room_involvement(room.id));
     c.redirect_to(&url)
 }

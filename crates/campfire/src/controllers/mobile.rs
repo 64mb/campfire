@@ -1,22 +1,16 @@
 //! versioned JSON interface for native clients, sharing web authentication and room authorization
 
-use campfire_db::{Message, Room};
-use campfire_kit::{Ctx, Result, StatusCode, format, halt};
+use campfire_db::{Membership, Message, Room};
+use campfire_kit::{Ctx, Error, Result, StatusCode, format};
 use serde_json::{Value, json};
 
 use super::{messages as web_messages, presenters, sessions};
 use crate::app::AppCtx;
 use crate::concerns::{self, Before, require_current_user};
 
-fn render(c: &mut Ctx, status: StatusCode, value: Value) -> Result {
+pub(crate) fn render(c: &mut Ctx, status: StatusCode, value: Value) -> Result {
+    c.no_store();
     Ok(c.render(status, &format::JSON, value.to_string()))
-}
-
-async fn before(c: &mut Ctx) -> Result<()> {
-    if !concerns::restore_authentication(c).await? {
-        return halt(render(c, StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))?);
-    }
-    concerns::before_actions(c, Before::default()).await
 }
 
 pub async fn create_session(c: &mut Ctx) -> Result {
@@ -35,52 +29,87 @@ pub async fn create_session(c: &mut Ctx) -> Result {
 }
 
 pub async fn destroy_session(c: &mut Ctx) -> Result {
-    before(c).await?;
+    concerns::before_actions(c, Before::default()).await?;
+    sessions::remove_push_subscription(c).await?;
     concerns::terminate_current_session(c).await?;
     Ok(c.head(StatusCode::NO_CONTENT))
 }
 
-fn user_response(c: &mut Ctx) -> Result {
+pub(super) fn user_response(c: &mut Ctx) -> Result {
     let user = presenters::user_json(&c.app().secrets, &c.url_for(""), require_current_user(c)?);
     render(c, StatusCode::OK, json!({"user":user}))
 }
 
 pub async fn me(c: &mut Ctx) -> Result {
-    before(c).await?;
+    concerns::before_actions(c, Before::default()).await?;
     user_response(c)
 }
 
 pub async fn rooms(c: &mut Ctx) -> Result {
-    before(c).await?;
+    concerns::before_actions(c, Before::default()).await?;
     let user = require_current_user(c)?.clone();
     let app = c.app().clone();
     let base_url = c.url_for("");
-    let rooms = c.app().read(move |conn| {
-        let presenter = presenters::Presenter::new(conn, &app, None);
-        Room::for_user(conn, user.id)?.iter().map(|room| {
-            let avatars = if room.direct() {
-                let participants = room.users(conn)?;
-                let mut members: Vec<_> = participants.iter().filter(|member| member.id != user.id).collect();
-                if members.is_empty() {
-                    members.push(&user);
-                }
-                members.into_iter().take(4).map(|member| {
-                    let summary = presenters::user_json(&app.secrets, &base_url, member);
-                    json!({"name":summary.name,"avatar_url":summary.avatar_url})
-                }).collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            Ok(json!({"id":room.id,"name":presenter.room_display_name(room, Some(&user))?,"kind":if room.direct() {"direct"} else if room.open() {"open"} else {"closed"},"avatars":avatars}))
-        }).collect::<campfire_db::Result<Vec<_>>>()
-    }).await?;
-    render(c, StatusCode::OK, json!({"rooms":rooms}))
+    let last_room = concerns::last_room_cookie(c);
+    let body = c
+        .app()
+        .read(move |conn| {
+            let presenter = presenters::Presenter::new(conn, &app, None);
+            let memberships: std::collections::HashMap<_, _> =
+                Membership::for_user(conn, user.id)?.into_iter().map(|membership| (membership.room_id, membership)).collect();
+            let rooms = Room::for_user(conn, user.id)?
+                .iter()
+                .map(|room| {
+                    let avatars = if room.direct() {
+                        let participants = room.users(conn)?;
+                        let mut members: Vec<_> = participants.iter().filter(|member| member.id != user.id).collect();
+                        if members.is_empty() {
+                            members.push(&user);
+                        }
+                        members
+                            .into_iter()
+                            .take(4)
+                            .map(|member| {
+                                let summary = presenters::user_json(&app.secrets, &base_url, member);
+                                json!({"name":summary.name,"avatar_url":summary.avatar_url})
+                            })
+                            .collect::<Vec<_>>()
+                    } else {
+                        Vec::new()
+                    };
+                    let membership = memberships.get(&room.id);
+                    Ok(json!({
+                        "id":room.id,
+                        "name":presenter.room_display_name(room, Some(&user))?,
+                        "kind":room_kind(room),
+                        "avatars":avatars,
+                        "involvement":membership.and_then(|membership| membership.involvement).map(|value| value.name()),
+                        "unread":membership.is_some_and(|membership| membership.unread()),
+                    }))
+                })
+                .collect::<campfire_db::Result<Vec<_>>>()?;
+            let last_room_id = concerns::last_room_visited_in(conn, user.id, last_room)?.map(|room| room.id);
+            Ok(json!({"rooms":rooms,"last_room_id":last_room_id}))
+        })
+        .await?;
+    render(c, StatusCode::OK, body)
 }
 
 pub async fn messages(c: &mut Ctx) -> Result {
-    before(c).await?;
+    concerns::before_actions(c, Before::default()).await?;
     let (_, room) = concerns::set_room(c).await?;
-    let messages = web_messages::find_paged_messages(c, &room).await?;
+    let messages = if let Some(around) = c.param_str("around") {
+        let id = ruby_compat::integer_cast(around).ok_or(Error::NotFound)?;
+        let room_id = room.id;
+        c.app()
+            .read(move |conn| {
+                let message = Message::find_in_room(conn, room_id, id)?;
+                Message::page_around(conn, room_id, &message)
+            })
+            .await?
+    } else {
+        web_messages::find_paged_messages(c, &room).await?
+    };
     let app = c.app().clone();
     let base_url = c.url_for("");
     let body = c
@@ -103,7 +132,7 @@ pub async fn messages(c: &mut Ctx) -> Result {
 }
 
 pub async fn create_message(c: &mut Ctx) -> Result {
-    before(c).await?;
+    concerns::before_actions(c, Before::default()).await?;
     let (_, room) = concerns::set_room(c).await?;
     let key = c.param_str("client_message_id").filter(|key| !key.is_empty() && key.len() <= 128).map(str::to_owned);
     let Some(key) = key else { return render(c, StatusCode::UNPROCESSABLE_ENTITY, json!({"error":"client_message_id_required"})) };
@@ -130,10 +159,32 @@ pub async fn create_message(c: &mut Ctx) -> Result {
     render(c, if created { StatusCode::CREATED } else { StatusCode::OK }, body)
 }
 
-fn message_json(conn: &campfire_db::Connection, app: &crate::app::App, base_url: &str, message: &Message) -> campfire_db::Result<Value> {
+pub(super) fn room_kind(room: &Room) -> &'static str {
+    if room.direct() {
+        "direct"
+    } else if room.open() {
+        "open"
+    } else {
+        "closed"
+    }
+}
+
+pub(super) fn message_json(
+    conn: &campfire_db::Connection,
+    app: &crate::app::App,
+    base_url: &str,
+    message: &Message,
+) -> campfire_db::Result<Value> {
     let presenter = presenters::Presenter::new(conn, app, None);
     let mut value = serde_json::to_value(presenter.message_json(message, base_url)?).map_err(campfire_db::Error::other)?;
     value["client_message_id"] = json!(message.client_message_id);
+    let boosts = message
+        .boosts(conn)?
+        .iter()
+        .map(|boost| presenter.boost_json(boost, message, base_url))
+        .collect::<campfire_db::Result<Vec<_>>>()?;
+    value["boosts"] = json!(boosts);
+    value["edited"] = json!(message.updated_at != message.created_at);
     let blob = campfire_storage::Blob::attached(conn, "Message", message.id, "attachment").map_err(crate::active_storage::storage_error)?;
     value["attachment"] = match blob {
         Some(blob) => {
@@ -176,6 +227,44 @@ mod tests {
         let signed_out = client.write(Req::new(Method::DELETE, "/api/v1/session")).await;
         assert_eq!(signed_out.status, StatusCode::NO_CONTENT);
         assert_eq!(client.get("/api/v1/me").await.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn logout_removes_only_the_current_browser_push_subscription() {
+        use campfire_db::PushSubscription;
+
+        const ENDPOINT: &str = "https://fcm.googleapis.com/fcm/send/browser";
+        const OTHER: &str = "https://fcm.googleapis.com/fcm/send/other";
+        let app = TestApp::boot_fixtures().await;
+        app.db()
+            .write(|tx| {
+                for (user, endpoint) in [(DAVID, ENDPOINT), (DAVID, OTHER), (JASON, ENDPOINT)] {
+                    let subscription = PushSubscription::new(user, Some(endpoint), Some("key"), Some("auth"), None);
+                    PushSubscription::create(tx, &subscription, &|_| Some("8.8.8.8".to_string()))?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let mut client = app.david();
+        let response = client.write(Req::new(Method::DELETE, "/api/v1/session").form(&[("push_subscription_endpoint", ENDPOINT)])).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{}", response.text());
+        let remaining = app
+            .db()
+            .read(|conn| {
+                let david = PushSubscription::for_user(conn, DAVID)?;
+                let jason = PushSubscription::for_user(conn, JASON)?;
+                Ok((david, jason))
+            })
+            .await
+            .unwrap();
+        let has_endpoint = |subscriptions: &[PushSubscription], endpoint| {
+            subscriptions.iter().any(|subscription| subscription.endpoint.as_deref() == Some(endpoint))
+        };
+        assert!(!has_endpoint(&remaining.0, ENDPOINT));
+        assert!(has_endpoint(&remaining.0, OTHER));
+        assert!(has_endpoint(&remaining.1, ENDPOINT));
     }
 
     #[tokio::test]

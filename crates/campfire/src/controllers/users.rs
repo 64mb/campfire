@@ -23,6 +23,9 @@ use crate::controllers::presenters::page::framed_page;
 pub async fn new(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default().require_unauthenticated_access()).await?;
     let account = verify_join_code(c).await?;
+    if super::web_api::requested(c) {
+        return super::mobile::render(c, StatusCode::OK, serde_json::json!({"name":account.name}));
+    }
     c.respond_to(&[&format::HTML])?;
     let help_contact = if c.app().config.show_admin_contact { c.app().read(presenters::accounts::help_contact).await? } else { None };
     let join_code = account.join_code;
@@ -32,6 +35,7 @@ pub async fn new(c: &mut Ctx) -> Result {
 pub async fn create(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default().require_unauthenticated_access()).await?;
     verify_join_code(c).await?;
+    super::web_api::validate_credentials(c)?;
     let params = user_params(c)?;
     let email_address = params.get("email_address").and_then(|p| p.to_s());
     let attributes = NewUser {
@@ -64,11 +68,17 @@ pub async fn create(c: &mut Ctx) -> Result {
         Ok((user, pending)) => {
             attachments::analyze_later(c.app(), pending);
             concerns::start_new_session_for(c, user).await?;
+            if super::web_api::requested(c) {
+                return super::mobile::user_response(c);
+            }
             let root = c.url_for(&campfire_routes::root());
             c.redirect_to(&root)
         }
         // rescue ActiveRecord::RecordNotUnique: `redirect_to new_session_url(email_address: user_params[:email_address])`
         Err(error) if error.is_record_not_unique() => {
+            if super::web_api::requested(c) {
+                return super::mobile::render(c, StatusCode::CONFLICT, serde_json::json!({"error":"email_in_use"}));
+            }
             let mut location = c.url_for(&campfire_routes::new_session());
             if let Some(email_address) = email_address {
                 location.push_str(&format!("?email_address={}", ruby_compat::cgi_escape(&email_address)));
@@ -111,12 +121,11 @@ pub async fn find_user(c: &Ctx, key: &str) -> Result<User> {
 
 /// `head :not_found if Current.account.join_code != params[:join_code]`
 async fn verify_join_code(c: &mut Ctx) -> Result<Account> {
-    let account = c
-        .app()
-        .read(Account::first)
-        .await?
-        // `Current.account.join_code` on nil raises NoMethodError.
-        .ok_or_else(|| Error::internal(anyhow::anyhow!("undefined method 'join_code' for nil")))?;
+    let account = match c.app().read(Account::first).await? {
+        Some(account) => account,
+        None if super::web_api::requested(c) => return Err(Error::NotFound),
+        None => return Err(Error::internal(anyhow::anyhow!("undefined method 'join_code' for nil"))),
+    };
     if c.param_str("join_code") != Some(account.join_code.as_str()) {
         return halt(c.head(StatusCode::NOT_FOUND));
     }

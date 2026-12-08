@@ -15,6 +15,7 @@ mod read_rooms;
 pub mod revocation;
 mod room;
 mod room_messages;
+mod rooms_list;
 mod typing_notifications;
 mod unread_rooms;
 
@@ -79,6 +80,7 @@ pub fn register(builder: ServerBuilder<CableUser>, db: &Database, streams: Strea
         .channel("PresenceChannel", move || presence::PresenceChannel::new(presence_db.clone()))
         .channel("ReadRoomsChannel", || read_rooms::ReadRoomsChannel)
         .channel("RoomChannel", move || room::RoomChannel::new(room_db.clone()))
+        .channel("RoomsListChannel", || rooms_list::RoomsListChannel)
         .channel("RoomMessagesChannel", move || room_messages::RoomMessagesChannel::new(messages_db.clone(), streams.clone()))
         .channel("TypingNotificationsChannel", move || typing_notifications::TypingNotificationsChannel::new(typing_db.clone()))
         .channel("UnreadRoomsChannel", || unread_rooms::UnreadRoomsChannel)

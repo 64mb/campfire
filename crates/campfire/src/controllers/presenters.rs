@@ -350,11 +350,22 @@ impl<'a> Presenter<'a> {
 
     /// `editable_body(message)` as the editor's `value`.
     pub fn editable_body(&self, message: &Message) -> Result<String> {
+        self.editable_body_with(message, campfire_richtext::editable_value)
+    }
+
+    pub fn editable_body_preserving_media(&self, message: &Message) -> Result<String> {
+        self.editable_body_with(message, campfire_richtext::editable_value_preserving_media)
+    }
+
+    fn editable_body_with(
+        &self,
+        message: &Message,
+        prepare: fn(&str, &campfire_richtext::RenderContext<'_>) -> std::result::Result<Option<String>, campfire_richtext::Error>,
+    ) -> Result<String> {
         let body = message.body_html(self.conn)?.unwrap_or_default();
         let resolver = self.resolver();
         let ctx = resolver.render_context(self.request_host.clone());
-        // An `Err` is where the edit page raises in Rails (a missing attachment, say).
-        campfire_richtext::editable_value(&body, &ctx)
+        prepare(&body, &ctx)
             .map(Option::unwrap_or_default)
             .map_err(|error| campfire_db::Error::other(format!("editable_body raised: {error}")))
     }

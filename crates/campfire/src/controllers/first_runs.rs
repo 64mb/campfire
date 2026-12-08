@@ -22,6 +22,8 @@ pub async fn create(c: &mut Ctx) -> Result {
     concerns::before_actions(c, Before::default().allow_unauthenticated_access()).await?;
     prevent_repeats(c).await?;
 
+    super::web_api::validate_credentials(c)?;
+
     // params.require(:user).permit(:name, :avatar, :email_address, :password)
     let user = c.params.require("user")?.permit(&campfire_kit::permit_keys(&["name", "avatar", "email_address", "password"]));
     let name = user.get("name").and_then(|p| p.to_s());
@@ -48,9 +50,13 @@ pub async fn create(c: &mut Ctx) -> Result {
         Ok((administrator, pending)) => {
             attachments::analyze_later(c.app(), pending);
             concerns::start_new_session_for(c, administrator).await?;
+            if super::web_api::requested(c) {
+                return super::mobile::user_response(c);
+            }
             c.redirect_to(&root)
         }
         // rescue ActiveRecord::RecordNotUnique
+        Err(error) if error.is_record_not_unique() && super::web_api::requested(c) => conflict(c),
         Err(error) if error.is_record_not_unique() => c.redirect_to(&root),
         Err(error) => Err(Error::internal(error)),
     }
@@ -60,8 +66,15 @@ pub async fn create(c: &mut Ctx) -> Result {
 async fn prevent_repeats(c: &mut Ctx) -> Result<()> {
     let any = c.app().read(|conn| Ok(Account::count(conn)? > 0)).await?;
     if any {
+        if super::web_api::requested(c) {
+            return halt(conflict(c)?);
+        }
         let root = c.url_for(&campfire_routes::root());
         return halt(c.redirect_to(&root)?);
     }
     Ok(())
+}
+
+fn conflict(c: &mut Ctx) -> Result {
+    super::mobile::render(c, StatusCode::CONFLICT, serde_json::json!({"error":"already_initialized"}))
 }

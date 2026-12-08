@@ -82,6 +82,14 @@ pub fn to_plain_text(body: &str, ctx: &RenderContext) -> Result<String, Error> {
 /// Lexxy's `render_custom_attachments_in`. `None` when the body is blank (no `value` attribute).
 /// The caller HTML-escapes it into the `<lexxy-editor value="...">` attribute.
 pub fn editable_value(body: &str, ctx: &RenderContext) -> Result<Option<String>, Error> {
+    editable_value_inner(body, ctx, false)
+}
+
+pub fn editable_value_preserving_media(body: &str, ctx: &RenderContext) -> Result<Option<String>, Error> {
+    editable_value_inner(body, ctx, true)
+}
+
+fn editable_value_inner(body: &str, ctx: &RenderContext, preserve_media: bool) -> Result<Option<String>, Error> {
     // editable_body: every attachment rebuilt from its attachable, on the stored markup as is
     let mut dom = Dom::new();
     let root = dom.parse_fragment(strip(body)).map_err(Error::Parse)?;
@@ -90,6 +98,11 @@ pub fn editable_value(body: &str, ctx: &RenderContext) -> Result<Option<String>,
         // A mention of a deleted user, say: nothing to edit, so it leaves the editor (Rails raises).
         if matches!(attachment.attachable, attachables::Attachable::Missing { .. }) {
             dom.detach(node);
+            continue;
+        }
+        if preserve_media
+            && matches!(attachment.attachable, attachables::Attachable::RemoteImage { .. } | attachables::Attachable::RemoteVideo { .. })
+        {
             continue;
         }
         let content_type = attachment.attachable.attachable_content_type()?.to_string();

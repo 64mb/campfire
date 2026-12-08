@@ -25,6 +25,9 @@ pub async fn update(c: &mut Ctx) -> Result {
     let params = c.params.require("account")?.permit(&permit_keys(&["custom_styles"]));
     let custom_styles = params.contains_key("custom_styles").then(|| params.get("custom_styles").and_then(Param::to_s));
     c.app().write(move |tx| account.update(tx, None, custom_styles.as_ref().map(|styles| styles.as_deref()), None)).await?;
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::edit_account_custom_styles());
     c.redirect_to_with(&location, Redirect { notice: Some("✓".into()), ..Redirect::default() })
 }

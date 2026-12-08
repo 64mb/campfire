@@ -82,7 +82,7 @@ async fn render_new(c: &mut Ctx, status: StatusCode) -> Result {
 }
 
 /// `Push::Subscription.destroy_by(endpoint: params[:push_subscription_endpoint], user_id: Current.user.id)`
-async fn remove_push_subscription(c: &mut Ctx) -> Result<()> {
+pub(super) async fn remove_push_subscription(c: &mut Ctx) -> Result<()> {
     let Some(endpoint) = c.param_str("push_subscription_endpoint").map(str::to_string) else { return Ok(()) };
     let Some(user_id) = current_user(c).map(|user| user.id) else { return Ok(()) };
     c.app().write(move |tx| PushSubscription::destroy_by_endpoint(tx, user_id, &endpoint)).await

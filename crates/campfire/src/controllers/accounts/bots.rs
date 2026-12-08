@@ -114,6 +114,9 @@ fn bot_params(c: &Ctx) -> Result<ParamMap> {
 }
 
 fn redirect_to_bots(c: &mut Ctx) -> Result {
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::account_bots());
     c.redirect_to(&location)
 }

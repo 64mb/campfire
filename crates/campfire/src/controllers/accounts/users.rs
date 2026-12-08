@@ -59,6 +59,9 @@ async fn set_user(c: &Ctx) -> Result<User> {
 }
 
 fn redirect_to_edit_account(c: &mut Ctx) -> Result {
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::edit_account());
     c.redirect_to(&location)
 }

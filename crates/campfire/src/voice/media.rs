@@ -380,18 +380,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forwards_audio_to_the_matching_slot_in_the_same_room() {
+    async fn forwards_overlapping_audio_to_separate_slots_in_the_same_room() {
         let address = LOOPBACK.parse().unwrap();
         let voice = Voice::bind(address, address).await.unwrap();
         let (mut sender, joined) = Client::join(&voice, 1, 1).await;
         let (mut listener, _) = Client::join(&voice, 1, 2).await;
-        let (mut other_room, _) = Client::join(&voice, 2, 3).await;
+        let (mut second_sender, second_joined) = Client::join(&voice, 1, 3).await;
+        let (mut other_room, _) = Client::join(&voice, 2, 4).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 sender.pump().await;
+                second_sender.pump().await;
                 listener.pump().await;
                 other_room.pump().await;
-                if [&sender, &listener, &other_room].iter().all(|client| client.rtc.is_connected()) {
+                if [&sender, &second_sender, &listener, &other_room].iter().all(|client| client.rtc.is_connected()) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -400,23 +402,40 @@ mod tests {
         .await
         .unwrap();
 
-        for frame in 0..15 {
+        let frame_count = 15;
+        for frame in 0..frame_count {
             sender.send_audio(frame * 20);
+            second_sender.send_audio(frame * 20);
             sender.pump().await;
+            second_sender.pump().await;
             listener.pump().await;
             other_room.pump().await;
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        listener.pump().await;
-        other_room.pump().await;
-        assert!(!listener.received.is_empty());
-        assert!(listener.received.iter().all(|frame| { frame.mid == listener.downlinks[joined.slot] && &*frame.data == OPUS_SILENCE }));
-        assert!(sender.received.is_empty());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while listener.received.len() < 2 * frame_count as usize {
+                sender.pump().await;
+                second_sender.pump().await;
+                listener.pump().await;
+                other_room.pump().await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("listener should receive both overlapping streams");
+        for slot in [joined.slot, second_joined.slot] {
+            let frames: Vec<_> = listener.received.iter().filter(|frame| frame.mid == listener.downlinks[slot]).collect();
+            assert_eq!(frames.len(), frame_count as usize);
+            assert!(frames.iter().all(|frame| &*frame.data == OPUS_SILENCE));
+            assert!(frames.windows(2).all(|pair| pair[1].time.as_micros() - pair[0].time.as_micros() == 20_000));
+        }
+        assert!(sender.received.iter().all(|frame| frame.mid == sender.downlinks[second_joined.slot]));
+        assert!(second_sender.received.iter().all(|frame| frame.mid == second_sender.downlinks[joined.slot]));
         assert!(other_room.received.is_empty());
-        assert_eq!(voice.participants(1).await.unwrap().len(), 2);
+        assert_eq!(voice.participants(1).await.unwrap().len(), 3);
 
         voice.revoke(vec![Identity { room_id: 1, user_id: 1, session_id: 11 }]).await.unwrap();
-        assert_eq!(voice.participants(1).await.unwrap().len(), 1);
+        assert_eq!(voice.participants(1).await.unwrap().len(), 2);
         assert_eq!(voice.participants(2).await.unwrap().len(), 1);
     }
 

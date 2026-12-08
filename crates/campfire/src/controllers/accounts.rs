@@ -71,6 +71,9 @@ pub async fn update(c: &mut Ctx) -> Result {
         .await?;
     attachments::analyze_later(c.app(), pending);
 
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::edit_account());
     c.redirect_to_with(&location, Redirect { notice: Some("✓".into()), ..Redirect::default() })
 }

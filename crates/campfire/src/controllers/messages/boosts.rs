@@ -39,6 +39,9 @@ pub async fn create(c: &mut Ctx) -> Result {
     let content = c.params.require("boost")?.permit(&permit_keys(&["content"])).get("content").and_then(|p| p.as_str()).map(str::to_string);
     let boost = create_boost(c, &message, content).await?;
     broadcast_create(c, &message, &boost).await?;
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let url = c.url_for(&campfire_routes::message_boosts(message.id));
     c.redirect_to(&url)
 }
@@ -56,6 +59,10 @@ pub async fn destroy(c: &mut Ctx) -> Result {
 async fn set_message(c: &mut Ctx) -> Result<Message> {
     let user_id = require_current_user(c)?.id;
     let Some(id) = c.param_str("message_id").and_then(integer_cast) else { return Err(Error::NotFound) };
+    if crate::controllers::web_api::requested(c) {
+        let (_, room) = crate::concerns::set_room(c).await?;
+        return c.app().read(move |conn| Message::find_in_room(conn, room.id, id)).await;
+    }
     c.app().read(move |conn| Message::find_reachable(conn, user_id, id)).await
 }
 

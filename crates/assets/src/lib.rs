@@ -40,3 +40,8 @@ pub fn manifest_json() -> &'static str {
 pub fn manifest() -> &'static [(&'static str, &'static str)] {
     embedded::MANIFEST
 }
+
+/// The Vite client shell, when embedded at build time
+pub fn web_shell() -> Option<&'static [u8]> {
+    embedded::WEB_SHELL
+}

@@ -52,6 +52,21 @@ async fn heartbeat_and_base_channels_confirm() {
     client.assert_silent().await;
 }
 
+#[tokio::test]
+async fn room_list_invalidations_are_scoped_to_the_signed_in_member() {
+    let app = start().await;
+    let mut david = app.connect("david").await;
+    let mut kevin = app.connect("kevin").await;
+    let david_rooms = identifier(json!({ "channel": "RoomsListChannel" }));
+    let kevin_rooms = identifier(json!({ "channel": "RoomsListChannel", "user_id": id("david") }));
+    david.confirm(&david_rooms).await;
+    kevin.confirm(&kevin_rooms).await;
+
+    app.broadcasts.member_rooms_changed(id("david"));
+    assert_eq!(david.next_text().await, delivery(&david_rooms, r#"{"type":"rooms_changed"}"#));
+    kevin.assert_silent().await;
+}
+
 // RoomChannel
 
 #[tokio::test]

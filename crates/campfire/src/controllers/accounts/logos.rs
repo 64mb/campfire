@@ -67,6 +67,9 @@ pub async fn destroy(c: &mut Ctx) -> Result {
     concerns::ensure_can_administer(c)?;
     let account = super::current_account(c).await?;
     c.app().write(move |tx| attachments::destroy(tx, Record::account(account.id), "logo")).await?;
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::edit_account());
     c.redirect_to(&location)
 }

@@ -96,6 +96,9 @@ pub async fn show(c: &mut Ctx) -> Result {
     before_actions(c, Before::default()).await?;
     let (_, room) = concerns::set_room(c).await?;
     let message = set_message(c, &room).await?;
+    if super::web_api::requested(c) {
+        return super::web_api::message_response(c, message).await;
+    }
     c.respond_to(&[&format::HTML])?;
     let view = present(c, move |presenter| presenter.message(&message)).await?;
     page::content_in_application_layout(c, StatusCode::OK, |ctx| views::Show { ctx, message: &view }.render()).await
@@ -106,6 +109,18 @@ pub async fn edit(c: &mut Ctx) -> Result {
     let (_, room) = concerns::set_room(c).await?;
     let message = set_message(c, &room).await?;
     ensure_can_administer(c, &message)?;
+    if super::web_api::requested(c) {
+        let body = present(c, move |presenter| presenter.editable_body_preserving_media(&message)).await?;
+        return super::mobile::render(
+            c,
+            StatusCode::OK,
+            serde_json::json!({
+                "body":body,
+                "editor_module_url":campfire_assets::javascript_path("lexxy.js"),
+                "editor_stylesheet_url":campfire_assets::stylesheet_path("lexxy-editor.css"),
+            }),
+        );
+    }
     c.respond_to(&[&format::HTML])?;
     let edit = present(c, move |presenter| {
         Ok(views::EditView { editable_body_html: presenter.editable_body(&message)?, message: presenter.message(&message)? })
@@ -122,6 +137,9 @@ pub async fn update(c: &mut Ctx) -> Result {
     let attributes = message_params(c)?;
     let message = update_message(c, message, attributes).await?;
     broadcast_replace(c, &room, &message).await?;
+    if super::web_api::requested(c) {
+        return super::web_api::message_response(c, message).await;
+    }
 
     // respond_to html: redirect; json: `render :show`, which has no JSON template here.
     match c.respond_to(&[&format::HTML, &format::JSON])? {
@@ -139,6 +157,10 @@ pub async fn destroy(c: &mut Ctx) -> Result {
     let message = set_message(c, &room).await?;
     ensure_can_administer(c, &message)?;
     destroy_message(c, &room, &message).await?;
+
+    if super::web_api::requested(c) {
+        return super::web_api::no_content(c);
+    }
 
     c.respond_to(&[&format::TURBO_STREAM])?;
     let view = present(c, move |presenter| presenter.message(&message)).await?;

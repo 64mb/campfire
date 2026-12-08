@@ -44,6 +44,7 @@ pub mod sessions;
 pub mod unfurl_links;
 pub mod users;
 pub mod voice;
+pub mod web_api;
 pub mod welcome;
 
 /// Anything that can serve a route: every `async fn(&mut Ctx) -> Result` qualifies.
@@ -145,6 +146,55 @@ static ROUTES: LazyLock<Vec<Route>> = LazyLock::new(|| {
         get("/api/v1/rooms", "mobile#rooms", mobile::rooms),
         get("/api/v1/rooms/:room_id/messages", "mobile#messages", mobile::messages),
         post("/api/v1/rooms/:room_id/messages", "mobile#create_message", mobile::create_message),
+        get("/api/v1/bootstrap", "web_api#web_api_bootstrap", web_api::bootstrap),
+        post("/api/v1/first_run", "web_api#first_runs_create", first_runs::create),
+        get("/api/v1/join/:join_code", "web_api#users_new", users::new),
+        post("/api/v1/join/:join_code", "web_api#users_create", users::create),
+        patch("/api/v1/session/transfers/:id", "web_api#sessions_transfers_update", sessions::transfers::update),
+        get("/api/v1/searches", "web_api#web_api_searches", web_api::searches),
+        post("/api/v1/searches", "web_api#web_api_searches", web_api::searches),
+        delete("/api/v1/searches", "web_api#web_api_clear_searches", web_api::clear_searches),
+        get("/api/v1/rooms/:room_id", "web_api#web_api_room", web_api::room),
+        post("/api/v1/rooms/:room_id/read", "web_api#web_api_read_room", web_api::read_room),
+        delete("/api/v1/rooms/:room_id", "web_api#rooms_destroy", rooms::destroy),
+        post("/api/v1/rooms/opens", "web_api#rooms_opens_create", rooms::opens::create),
+        post("/api/v1/rooms/closeds", "web_api#rooms_closeds_create", rooms::closeds::create),
+        post("/api/v1/rooms/directs", "web_api#rooms_directs_create", rooms::directs::create),
+        patch("/api/v1/rooms/opens/:room_id", "web_api#rooms_opens_update", rooms::opens::update),
+        patch("/api/v1/rooms/closeds/:room_id", "web_api#rooms_closeds_update", rooms::closeds::update),
+        delete("/api/v1/rooms/directs/:room_id", "web_api#rooms_directs_destroy", rooms::directs::destroy),
+        get("/api/v1/rooms/:room_id/involvement", "web_api#rooms_involvements_show", rooms::involvements::show),
+        patch("/api/v1/rooms/:room_id/involvement", "web_api#rooms_involvements_update", rooms::involvements::update),
+        get("/api/v1/rooms/:room_id/messages/:id", "web_api#messages_show", messages::show),
+        get("/api/v1/rooms/:room_id/messages/:id/edit", "web_api#messages_edit", messages::edit),
+        get("/api/v1/rooms/:room_id/mentions", "web_api#mention_users", autocompletable::users::index),
+        patch("/api/v1/rooms/:room_id/messages/:id", "web_api#messages_update", messages::update),
+        delete("/api/v1/rooms/:room_id/messages/:id", "web_api#messages_destroy", messages::destroy),
+        post("/api/v1/rooms/:room_id/messages/:message_id/boosts", "web_api#messages_boosts_create", messages::boosts::create),
+        delete("/api/v1/rooms/:room_id/messages/:message_id/boosts/:id", "web_api#messages_boosts_destroy", messages::boosts::destroy),
+        get("/api/v1/users", "web_api#web_api_users", web_api::users),
+        get("/api/v1/users/:id", "web_api#web_api_user", web_api::user),
+        post("/api/v1/users/:user_id/ban", "web_api#users_bans_create", users::bans::create),
+        delete("/api/v1/users/:user_id/ban", "web_api#users_bans_destroy", users::bans::destroy),
+        get("/api/v1/profile", "web_api#web_api_profile", web_api::profile),
+        patch("/api/v1/profile", "web_api#users_profiles_update", users::profiles::update),
+        delete("/api/v1/users/:user_id/avatar", "web_api#users_avatars_destroy", users::avatars::destroy),
+        get("/api/v1/users/:user_id/push_subscriptions", "web_api#users_push_subscriptions_index", users::push_subscriptions::index),
+        post("/api/v1/users/:user_id/push_subscriptions", "web_api#users_push_subscriptions_create", users::push_subscriptions::create),
+        delete("/api/v1/users/:user_id/push_subscriptions/:id", "web_api#users_push_subscriptions_destroy", users::push_subscriptions::destroy),
+        post("/api/v1/users/:user_id/push_subscriptions/:push_subscription_id/test_notifications", "web_api#users_push_subscriptions_test_notifications_create", users::push_subscriptions::test_notifications::create),
+        get("/api/v1/account", "web_api#web_api_account", web_api::account),
+        patch("/api/v1/account", "web_api#accounts_update", accounts::update),
+        post("/api/v1/account/join_code", "web_api#accounts_join_codes_create", accounts::join_codes::create),
+        delete("/api/v1/account/logo", "web_api#accounts_logos_destroy", accounts::logos::destroy),
+        patch("/api/v1/account/custom_styles", "web_api#accounts_custom_styles_update", accounts::custom_styles::update),
+        patch("/api/v1/account/users/:id", "web_api#accounts_users_update", accounts::users::update),
+        delete("/api/v1/account/users/:id", "web_api#accounts_users_destroy", accounts::users::destroy),
+        get("/api/v1/account/bots", "web_api#web_api_bots", web_api::bots),
+        post("/api/v1/account/bots", "web_api#accounts_bots_create", accounts::bots::create),
+        patch("/api/v1/account/bots/:id", "web_api#accounts_bots_update", accounts::bots::update),
+        delete("/api/v1/account/bots/:id", "web_api#accounts_bots_destroy", accounts::bots::destroy),
+        patch("/api/v1/account/bots/:bot_id/key", "web_api#accounts_bots_keys_update", accounts::bots::keys::update),
         get("/", "welcome#show", welcome::show),
         get("/first_run/new(.:format)", "first_runs#new", action_not_found),
         get("/first_run/edit(.:format)", "first_runs#edit", action_not_found),
@@ -551,7 +601,7 @@ mod tests {
     #[test]
     fn the_table_is_rails_routes_in_order() {
         let rails = vectors().routes;
-        let ours: Vec<_> = routes().iter().filter(|route| !matches!(route.controller(), "mobile" | "voice")).collect();
+        let ours: Vec<_> = routes().iter().filter(|route| !matches!(route.controller(), "mobile" | "voice" | "web_api")).collect();
         for (i, (rails, ours)) in rails.iter().zip(&ours).enumerate() {
             let defaults: std::collections::BTreeMap<String, String> =
                 ours.defaults.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -663,7 +713,10 @@ mod tests {
             .map(|sample| sample.path.clone())
             .chain(vectors.routes.iter().flat_map(|route| filled_in(&route.path)))
             .chain(
-                routes().iter().filter(|route| matches!(route.controller(), "mobile" | "voice")).flat_map(|route| filled_in(route.pattern)),
+                routes()
+                    .iter()
+                    .filter(|route| matches!(route.controller(), "mobile" | "voice" | "web_api"))
+                    .flat_map(|route| filled_in(route.pattern)),
             );
         seeds.flat_map(|seed| [normalize_path(&seed), seed]).flat_map(|path| variants(&path)).collect()
     }

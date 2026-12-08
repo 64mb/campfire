@@ -28,6 +28,7 @@
 //!
 //! - `CAMPFIRE_RESPONSE_CACHE_MB`: completed authenticated room, messages, sidebar and search
 //!   responses, bounded to 64 MB by default; zero disables this store.
+//! - `CAMPFIRE_SOLID_WEB`: serve the embedded Solid client on browser entry points (default false)
 //!
 //! Storage paths mirror `Rails.root.join("storage")`: the database under `db/`, blobs under
 //! `files/` (`config/storage.yml`), backups under `backups/` (`script/admin/prepare-backup`).
@@ -60,6 +61,7 @@ pub struct Config {
     pub fragment_cache_bytes: usize,
     /// Private completed-response store (`CAMPFIRE_RESPONSE_CACHE_MB`; zero disables it).
     pub response_cache_bytes: usize,
+    pub solid_web: bool,
     pub voice_stun_url: Option<String>,
     pub voice_turn: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
     pub voice_udp: Option<(std::net::SocketAddr, std::net::SocketAddr)>,
@@ -192,6 +194,10 @@ impl Config {
             fragment_cache_bytes: number("CAMPFIRE_FRAGMENT_CACHE_MB", campfire_views::fragment_cache::DEFAULT_MAX_BYTES >> 20)?
                 .saturating_mul(1 << 20),
             response_cache_bytes: number("CAMPFIRE_RESPONSE_CACHE_MB", 64)?.saturating_mul(1 << 20),
+            solid_web: match get("CAMPFIRE_SOLID_WEB") {
+                None => false,
+                Some(value) => value.parse::<bool>().context("CAMPFIRE_SOLID_WEB must be true or false")?,
+            },
         })
     }
 }

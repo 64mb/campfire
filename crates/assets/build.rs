@@ -30,6 +30,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", crate_dir.join("overrides").display());
     println!("cargo:rerun-if-changed=build");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    println!("cargo:rerun-if-env-changed=CAMPFIRE_WEB_DIST");
 
     let load_path = propshaft::LoadPath::new(&load_path_dirs(&crate_dir, &rails_root), &assets_version(&rails_root), PREFIX);
     let compiled_dir = out_dir.join("compiled");
@@ -95,6 +96,7 @@ fn main() {
         files.push((format!("{PREFIX}/{digested}"), body.clone()));
     }
     files.push((format!("{PREFIX}/.manifest.json"), "MANIFEST_JSON.as_bytes()".to_string()));
+    embed_web(&mut code, &mut files);
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files.dedup_by(|a, b| a.0 == b.0);
     code.push_str("pub(crate) static FILES: &[(&str, &[u8])] = &[\n");
@@ -108,6 +110,26 @@ fn main() {
     writeln!(code, "pub(crate) static BUILT_AT: &str = {:?};", httpdate(build_time())).unwrap();
 
     fs::write(out_dir.join("embedded.rs"), code).unwrap();
+}
+
+fn embed_web(code: &mut String, files: &mut Vec<(String, String)>) {
+    let Some(dist) = env::var_os("CAMPFIRE_WEB_DIST") else {
+        code.push_str("pub(crate) static WEB_SHELL: Option<&[u8]> = None;\n");
+        return;
+    };
+    let dist = PathBuf::from(dist).canonicalize().expect("CAMPFIRE_WEB_DIST must point to a built Solid client");
+    println!("cargo:rerun-if-changed={}", dist.display());
+    let shell = dist.join("index.html");
+    writeln!(code, "pub(crate) static WEB_SHELL: Option<&[u8]> = Some(include_bytes!({shell:?}));").unwrap();
+
+    let mut assets = Vec::new();
+    all_files(&dist.join("web-assets"), &mut assets);
+    assert!(!assets.is_empty(), "CAMPFIRE_WEB_DIST is missing Vite's web-assets");
+    for (index, asset) in assets.into_iter().enumerate() {
+        let url = asset.strip_prefix(&dist).unwrap().to_str().unwrap();
+        writeln!(code, "static WEB_ASSET_{index}: &[u8] = include_bytes!({asset:?});").unwrap();
+        files.push((format!("/{url}"), format!("WEB_ASSET_{index}")));
+    }
 }
 
 /// `overrides/` first, so the app's own changes to the frontend shadow the reference's files of

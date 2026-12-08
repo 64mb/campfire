@@ -28,6 +28,9 @@ pub async fn destroy(c: &mut Ctx) -> Result {
 
 /// `redirect_to @user`
 fn redirect_to_user(c: &mut Ctx, id: i64) -> Result {
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     let location = c.url_for(&campfire_routes::user(id));
     c.redirect_to(&location)
 }

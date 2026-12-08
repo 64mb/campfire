@@ -87,9 +87,22 @@ pub async fn destroy_without_room(c: &mut Ctx) -> Result {
 
 pub(crate) async fn destroy_room(c: &mut Ctx, room: Room) -> Result {
     let destroyed = room.clone();
-    c.app().write(move |tx| destroyed.destroy(tx)).await?;
+    let member_ids = c
+        .app()
+        .write(move |tx| {
+            let member_ids = destroyed.user_ids(tx.conn())?;
+            destroyed.destroy(tx)?;
+            Ok(member_ids)
+        })
+        .await?;
+    for user_id in member_ids {
+        c.app().broadcasts.member_rooms_changed(user_id);
+    }
     // broadcast_remove_to :rooms, target: [ @room, :list ]
     c.app().broadcasts.room_remove(&room);
+    if crate::controllers::web_api::requested(c) {
+        return crate::controllers::web_api::no_content(c);
+    }
     redirect_to_root(c)
 }
 
@@ -106,6 +119,7 @@ pub async fn set_room(c: &mut Ctx, scope: Scope) -> Result<Room> {
     };
     match room.filter(|room| scope.includes(room)) {
         Some(room) => Ok(room),
+        None if super::web_api::requested(c) => Err(Error::NotFound),
         None => {
             let root = c.url_for(&campfire_routes::root());
             let redirect = Redirect { alert: Some("Room not found or inaccessible".into()), ..Redirect::default() };
@@ -142,6 +156,9 @@ pub(crate) fn redirect_to_root(c: &mut Ctx) -> Result {
 }
 
 pub(crate) fn redirect_to_room(c: &mut Ctx, room_id: i64) -> Result {
+    if super::web_api::requested(c) {
+        return super::mobile::render(c, StatusCode::OK, serde_json::json!({"room_id":room_id}));
+    }
     let url = c.url_for(&campfire_routes::room(room_id));
     c.redirect_to(&url)
 }
@@ -155,9 +172,13 @@ pub(crate) fn room_name_param(c: &Ctx) -> Result<Option<Option<String>>> {
 
 /// `params.fetch(:user_ids, [])` as ids `User.where(id:)` can match.
 pub(crate) fn user_ids_param(c: &Ctx) -> Vec<i64> {
+    let id = |value: &campfire_kit::Param| match value {
+        campfire_kit::Param::Number(number) if super::web_api::requested(c) => number.as_i64(),
+        value => value.as_str().and_then(integer_cast),
+    };
     match c.param("user_ids") {
-        Some(campfire_kit::Param::Array(values)) => values.iter().filter_map(|v| v.as_str()).filter_map(integer_cast).collect(),
-        Some(value) => value.as_str().and_then(integer_cast).into_iter().collect(),
+        Some(campfire_kit::Param::Array(values)) => values.iter().filter_map(id).collect(),
+        Some(value) => id(value).into_iter().collect(),
         None => Vec::new(),
     }
 }
