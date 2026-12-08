@@ -3,7 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#191a1d">
+    <meta name="theme-color" content="#171717">
+    <script>
+      if (localStorage.getItem("campfire-theme") === "light") {
+        document.documentElement.classList.remove("dark");
+        document.querySelector('meta[name="theme-color"]').content = "#ffffff";
+      }
+    </script>
     <link rel="manifest" href="/webmanifest">
     <title>Campfire</title>
   </head>

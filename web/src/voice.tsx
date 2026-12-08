@@ -90,12 +90,14 @@ export function VoiceControls(props: VoiceControlsProps) {
           ref={node => { toggle = node; }}
           type="button"
           variant="outline"
+          class="voice-toggle"
+          aria-label={call() ? t("In voice", "В звонке") : voiceLabel()}
           aria-controls="voice-panel"
           aria-expanded={isOpen() ? "true" : "false"}
           onClick={togglePanel}
         >
           <Icon name="headphones" />
-          {call() ? t("In voice", "В звонке") : voiceLabel()}
+          <span>{call() ? t("In voice", "В звонке") : voiceLabel()}</span>
         </Button>
       </Show>
       <Show when={isOpen() && room()}>

@@ -2,7 +2,7 @@ import { Icon } from "./icons";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { render } from "@solidjs/web";
 import { Button } from "~/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
+import { UserAvatar } from "./user-avatar";
 import { Input } from "~/components/ui/input";
 import { api, RequestError, type Attachment, type Message, type MessagePage, type Room, type RoomDetail, type User } from "./api";
 import { RichComposeDialog } from "./rich-editor";
@@ -19,6 +19,13 @@ const initialLanguage = (): Language =>
     (!localStorage.getItem("campfire-language") && /^ru\b/i.test(navigator.language)) ? "ru" : "en";
 
 function App() {
+  const [darkTheme, setDarkTheme] = createSignal(localStorage.getItem("campfire-theme") !== "light");
+  function applyTheme(dark: boolean) {
+    document.documentElement.classList.toggle("dark", dark);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#171717" : "#ffffff");
+  }
+  applyTheme(darkTheme());
+
   const [language, setLanguage] = createSignal(initialLanguage());
   const text = (en: string, ru: string) => language() === "ru" ? ru : en;
   const [server, setServer] = createSignal<{ initialized: boolean; name: string | null; logo_url: string | null; logo_attached?: boolean; custom_styles?: string | null; vapid_public_key?: string | null; editor_module_url?: string; editor_stylesheet_url?: string }>();
@@ -408,21 +415,27 @@ function App() {
     <span class="language-flag" aria-hidden="true">{language() === "ru" ? "🇷🇺" : "🇺🇸"}</span>
   </Button>;
 
-  const neutralAvatar = (value: string) => {
-    const url = new URL(value, document.baseURI);
-    if (url.origin === location.origin) url.searchParams.set("theme", "neutral-v2");
-    return url.href;
-  };
+  const appearanceControls = () => <div class="flex shrink-0 items-center gap-0.5">
+    {languageControl()}
+    <Button type="button" variant="ghost" size="icon"
+      aria-label={darkTheme() ? text("Switch to light theme", "Включить светлую тему") : text("Switch to dark theme", "Включить тёмную тему")}
+      onClick={() => {
+        const dark = !darkTheme();
+        setDarkTheme(dark);
+        applyTheme(dark);
+        localStorage.setItem("campfire-theme", dark ? "dark" : "light");
+      }}>
+      <Icon name={darkTheme() ? "sun" : "moon"} />
+    </Button>
+  </div>;
 
-  const avatar = (person: User) => <Avatar class="avatar" aria-hidden="true">
-    <Show when={person.avatar_url}>{url => <AvatarImage src={neutralAvatar(url())} alt="" class="rounded-[9px]" />}</Show>
-    <AvatarFallback class="rounded-[9px]">{person.name.split(/\s+/).slice(0, 2).map(name => name[0]).join("").toUpperCase()}</AvatarFallback>
-  </Avatar>;
+  const avatar = (person: User) => <UserAvatar person={person} />;
 
   const visibleRooms = () => rooms().filter(room => room.involvement !== "invisible");
+  const roomIcon = (item: Room) => item.kind === "direct" ? "message" : item.kind === "closed" ? "lock" : "hash";
   const roomLink = (item: Room) => <Button variant="ghost" class="room-link" aria-current={item.id === selected() ? "page" : undefined}
     onClick={() => void openRoom(item.id).catch(report)}>
-    <Icon name={item.kind === "direct" ? "message" : item.kind === "closed" ? "lock" : "hash"} />
+    <Icon name={roomIcon(item)} />
     <span class="room-name">{item.name}</span>
     <Show when={item.unread}><i class="unread-dot" aria-label={text("Unread", "Непрочитанное")} /></Show>
   </Button>;
@@ -436,7 +449,7 @@ function App() {
       <Show when={user()} fallback={
         <main class="auth">
           <div class="auth-card">
-            <header><span class="brand">{logo()} {accountName()}</span>{languageControl()}</header>
+            <header><span class="brand">{logo()} {accountName()}</span>{appearanceControls()}</header>
             <h1>{registering() ? text("Create an account", "Создание аккаунта") : text("Sign in", "Вход")}</h1>
             <form onSubmit={login}>
               <Show when={registering()}><label>{text("Name", "Имя")}<Input name="user[name]" autocomplete="name" required /></label></Show>
@@ -488,7 +501,9 @@ function App() {
           <main class="chat" inert={nav()}>
             <header class="chat-head">
               <Button ref={node => { navTrigger = node; }} class="nav-trigger" variant="ghost" size="icon" aria-label={text("Open rooms", "Открыть комнаты")} onClick={openNav}><Icon name="menu" /></Button>
-              <strong>{room() ? `# ${room()?.name}` : text("Rooms", "Комнаты")}</strong>
+              <strong><Show when={room()} fallback={text("Rooms", "Комнаты")}>{item => <>
+                <Icon name={roomIcon(item())} size="compact" /><span>{item().name}</span>
+              </>}</Show></strong>
               <Show when={detail()}>{current => <CreateRoom text={text} currentUserId={user()!.id} room={current()} created={id =>
                 void loadRooms().then(data => data && openRoom(id, false)).catch(report)} removed={() => void loadRooms().then(data => {
                   if (!data) return;
@@ -502,7 +517,7 @@ function App() {
               <VoiceControls roomId={selected()} roomName={room()?.name} userId={user()!.id} language={language()} />
               <Button variant="ghost" size="icon" aria-label={text("Search messages", "Поиск по сообщениям")}
                 aria-expanded={searchOpen() ? "true" : "false"} onClick={() => setSearchOpen(value => !value)}><Icon name="search" /></Button>
-              {languageControl()}
+              {appearanceControls()}
             </header>
             <Show when={searchOpen()}>
               <div class="search-panel">

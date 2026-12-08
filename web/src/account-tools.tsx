@@ -1,6 +1,7 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { api, type User } from "./api";
 import { Icon } from "./icons";
+import { UserAvatar } from "./user-avatar";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -35,6 +36,7 @@ function qrPath(url: string) {
 }
 
 export function AccountTools(props: {
+  section: () => "account" | "members" | "bots" | "styles" | "profile" | "notifications";
   text: Text;
   account: AccountToolsAccount;
   users: AccountUser[];
@@ -46,6 +48,8 @@ export function AccountTools(props: {
   const [status, setStatus] = createSignal("");
   const [showQr, setShowQr] = createSignal(false);
   const [bots, setBots] = createSignal<Bot[]>();
+  const [botLoadError, setBotLoadError] = createSignal(false);
+  let loadingBots = false;
   const [editingBot, setEditingBot] = createSignal<number>();
   const [addingBot, setAddingBot] = createSignal(false);
 
@@ -67,16 +71,25 @@ export function AccountTools(props: {
   }
 
   async function loadBots() {
+    if (loadingBots) return;
+    loadingBots = true;
+    setBotLoadError(false);
     try {
       setBots((await api<{ bots: Bot[] }>("/account/bots")).bots);
-    } catch { setStatus(t("Could not load bots.", "Не удалось загрузить ботов.")); }
+    } catch { setBotLoadError(true); }
+    finally { loadingBots = false; }
   }
+
+  createEffect(() => props.section(), section => {
+    if (section === "bots" && props.account.can_administer && !bots()) void loadBots();
+  });
 
   function botChange(path: string, method: string, body?: BodyInit) {
     return change(async () => {
       await api(path, { method, body });
       const result = await api<{ bots: Bot[] }>("/account/bots");
       setBots(result.bots);
+      setBotLoadError(false);
       setAddingBot(false);
       setEditingBot(undefined);
     });
@@ -120,8 +133,8 @@ export function AccountTools(props: {
   }
 
   return <div class="grid gap-5">
-    <section class="grid gap-2">
-      <label class="grid gap-1 font-semibold">{t("Invite link", "Ссылка-приглашение")}
+    <Show when={props.section() === "account"}><section class="grid gap-2">
+      <label class="grid gap-1 font-semibold"><span class="flex items-center gap-2"><Icon name="link" size="compact" />{t("Invite link", "Ссылка-приглашение")}</span>
         <Input readonly value={props.account.invite_url} onFocus={event => event.currentTarget.select()} />
       </label>
       <div class="flex flex-wrap gap-2">
@@ -139,17 +152,16 @@ export function AccountTools(props: {
       </div>
       <Show when={showQr()}><img class="size-44 rounded-lg bg-white p-2" src={qrPath(props.account.invite_url)}
         alt={t("QR code for the invite link", "QR-код ссылки-приглашения")} /></Show>
-    </section>
+    </section></Show>
 
-    <details class="grid gap-2">
-      <summary class="cursor-pointer font-semibold">{t("Members", "Участники")}</summary>
-      <ul class="mt-2 grid gap-2">
+    <Show when={props.section() === "members"}>
+      <ul class="grid gap-2">
         <For each={props.users}>{person => <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2">
-          <div class="grid">
+          <div class="flex items-center gap-2"><UserAvatar person={person} /><div class="grid">
             <span class="font-medium">{person.name}</span>
             <span class="text-xs text-muted-foreground">{person.status === "banned" ? t("Banned", "Заблокирован")
               : person.role === "administrator" ? t("Administrator", "Администратор") : t("Member", "Участник")}</span>
-          </div>
+          </div></div>
           <Show when={props.account.can_administer && person.id !== props.currentUserId}>
             <div class="flex flex-wrap gap-2">
               <Show when={person.status === "banned"} fallback={<>
@@ -177,10 +189,10 @@ export function AccountTools(props: {
           </Show>
         </li>}</For>
       </ul>
-    </details>
+    </Show>
 
     <Show when={props.account.can_administer}>
-      <Show when={props.account.logo_attached}>
+      <Show when={props.section() === "account" && props.account.logo_attached}>
         <div class="flex items-center gap-3">
           <Show when={props.account.logo_url}>
             <img class="size-9 rounded-lg object-cover" src={props.account.logo_url ?? undefined} alt={t("Server logo", "Логотип сервера")} />
@@ -191,9 +203,9 @@ export function AccountTools(props: {
         </div>
       </Show>
 
-      <details onToggle={event => { if (event.currentTarget.open && !bots()) void loadBots(); }}>
-        <summary class="cursor-pointer font-semibold">{t("Bots", "Боты")}</summary>
-        <div class="mt-2 grid gap-2">
+      <div hidden={props.section() !== "bots"}>
+        <div class="grid gap-2">
+          <Show when={botLoadError()}><p role="status">{t("Could not load bots.", "Не удалось загрузить ботов.")}</p></Show>
           <For each={bots()}>{bot => <section class="grid gap-3 rounded-lg border p-3">
             <h4 class="font-medium">{bot.user.name}</h4>
             <label class="grid gap-1 text-sm">{t("Bot key", "Ключ бота")}
@@ -220,21 +232,20 @@ export function AccountTools(props: {
             onClick={() => setAddingBot(shown => !shown)}><Icon name="plus" />{t("Add bot", "Добавить бота")}</Button>
           <Show when={addingBot()}><BotForm /></Show>
         </div>
-      </details>
+      </div>
 
-      <details>
-        <summary class="cursor-pointer font-semibold">{t("Custom styles", "Пользовательские стили")}</summary>
-        <form class="mt-2 grid gap-2" onSubmit={event => {
+      <div hidden={props.section() !== "styles"}>
+        <form class="grid gap-2" onSubmit={event => {
           event.preventDefault();
           void accountChange("/account/custom_styles", "PATCH", new FormData(event.currentTarget as HTMLFormElement));
         }}>
-          <label class="grid gap-1">{t("Custom CSS", "Пользовательский CSS")}
+          <label class="grid gap-1"><span class="flex items-center gap-2"><Icon name="code" size="compact" />{t("Custom CSS", "Пользовательский CSS")}</span>
             <textarea name="account[custom_styles]" class="min-h-28 rounded-lg border bg-transparent p-2 font-mono text-sm"
               value={props.account.custom_styles ?? ""} />
           </label>
           <Button type="submit" class="justify-self-start" disabled={busy()}><Icon name="save" />{t("Save styles", "Сохранить стили")}</Button>
         </form>
-      </details>
+      </div>
     </Show>
     <Show when={status()}><p role="status" class="text-sm">{status()}</p></Show>
   </div>;

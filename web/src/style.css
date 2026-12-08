@@ -3,8 +3,8 @@
 @import "tailwindcss";
 @import "./solid-ui.css";
 
-:root.dark {
-  color-scheme: dark;
+:root {
+  color-scheme: light;
   font-family: system-ui, sans-serif;
   --canvas: var(--background);
   --panel: var(--sidebar);
@@ -12,6 +12,14 @@
   --edge: var(--border);
   --ink: var(--foreground);
   --subtle: var(--muted-foreground);
+  --primary: #176b61;
+  --primary-foreground: #fff;
+  --highlight: #16665c;
+  --ring: #22877a;
+}
+
+:root.dark {
+  color-scheme: dark;
   --primary: #82c9bf;
   --primary-foreground: #102a27;
   --highlight: #91d4cb;
@@ -35,14 +43,16 @@ a { color: var(--highlight); }
 .sidebar footer { margin-top: auto; flex-wrap: wrap; }
 .sidebar footer > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sidebar nav { display: flex; flex-direction: column; gap: .2rem; min-height: 0; overflow: auto; }
-.sidebar nav h2 { font-size: .73rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--subtle); margin-bottom: .45rem; }
+.sidebar nav > h2, .sidebar nav > .room-list-head > h2 { font-size: .73rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--subtle); margin-bottom: .45rem; }
 .sidebar .room-link { justify-content: flex-start; width: 100%; min-width: 0; color: var(--subtle); }
 .sidebar .room-link:hover { color: var(--ink); }
 .room-link .room-name { overflow: hidden; text-overflow: ellipsis; }
 .sidebar .room-link[aria-current] { color: var(--highlight); background: var(--raised); }
 .chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .chat-head { padding: .5rem 1rem; min-height: 58px; border-bottom: 1px solid var(--edge); }
-.chat-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head strong { display: flex; align-items: center; gap: .35rem; flex: 1; min-width: 0; }
+.chat-head strong > svg { flex: none; }
+.chat-head strong > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline { flex: 1; min-height: 0; overflow: auto; padding: 1rem; }
 .message { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: .65rem; margin-block: .9rem .2rem; }
 .message.grouped { margin-top: 0; }
@@ -62,7 +72,7 @@ a { color: var(--highlight); }
 .compose { margin: .25rem .75rem .75rem; padding: .25rem; border-radius: 12px; border: 1px solid var(--edge); background: var(--panel); gap: .25rem; }
 .compose input:not([type=file]) { border-color: transparent; background: transparent; min-width: 0; flex: 1; }
 .compose button { flex: none; }
-.notice { position: fixed; z-index: 4; left: 50%; top: .75rem; transform: translateX(-50%); display: flex; align-items: center; gap: .5rem; width: max-content; max-width: calc(100vw - 1rem); padding: .35rem .5rem .35rem .85rem; background: #482d2b; border: 1px solid #9a5c55; border-radius: 8px; }
+.notice { position: fixed; z-index: 4; left: 50%; top: .75rem; transform: translateX(-50%); display: flex; align-items: center; gap: .5rem; width: max-content; max-width: calc(100vw - 1rem); padding: .35rem .5rem .35rem .85rem; color: var(--destructive); background: var(--panel); border: 1px solid var(--destructive); border-radius: 8px; }
 .chat-head .nav-trigger, .scrim { display: none; }
 @media (max-width: 820px) {
   .workspace { grid-template-columns: 186px minmax(0, 1fr); }
@@ -70,6 +80,8 @@ a { color: var(--highlight); }
 @media (max-width: 550px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .chat-head .nav-trigger { display: inline-flex; }
+  .voice-toggle { width: 36px; padding-inline: 0; }
+  .voice-toggle > span { display: none; }
   .sidebar { display: none; position: fixed; z-index: 3; inset: 0 auto 0 0; width: min(250px, 85vw); }
   .nav-open .sidebar, .nav-open .scrim { display: flex; }
   .scrim { position: fixed; z-index: 2; inset: 0; background: #0008; }
@@ -89,14 +101,15 @@ a { color: var(--highlight); }
   .sidebar .nav-close { display: inline-flex; margin-left: auto; }
 }
 .room-list-head, .settings-tabs { display: flex; align-items: center; gap: .5rem; }
-.room-list-head h2 { flex: 1; margin: 0; }
+.room-list-head > h2 { flex: 1; margin: 0; }
 .settings-dialog { --popover: var(--panel); --popover-foreground: var(--ink); max-height: 90dvh; overflow: auto; }
 .settings-close { position: absolute; top: .35rem; right: .5rem; width: 2rem; height: 2rem; border-radius: 7px; cursor: pointer; }
 .settings-close:hover { background: var(--raised); }
 .settings-form, .settings-form label { display: grid; gap: .45rem; }
 .settings-form { gap: .85rem; }
 .room-people { overflow: auto; max-height: 28dvh; }
-.room-people label { display: flex; align-items: center; }
+.room-people label { display: flex; align-items: center; gap: .5rem; }
+.room-people label + label { margin-block-start: .25rem; }
 .message { position: relative; }
 .message-content { padding-inline-end: 1.65rem; }
 .message-actions { position: absolute; inset: .1rem 0 auto auto; opacity: 0; }
@@ -160,6 +173,7 @@ a { color: var(--highlight); }
 .sidebar footer > button { width: 38px; height: 38px; }
 .chat-head [data-size="icon"], .compose [data-size="icon"], .password [data-size="icon"] { width: 36px; height: 36px; }
 .settings-dialog { width: min(100% - 2rem, 480px); max-width: 480px; }
+.settings-dialog-wide { width: min(100% - 2rem, 720px); max-width: 720px; }
 .settings-close { color: var(--subtle); }
 .settings-close:hover { color: var(--ink); }
 .file:hover { background: var(--raised); }
@@ -168,7 +182,7 @@ a { color: var(--highlight); }
 }
 
 .language-flag { font-size: 1.05rem; line-height: 1; }
-.room-list-head [data-slot="button"] { width: 34px; height: 34px; }
+.room-list-head > button { width: 34px; height: 34px; }
 .settings-tabs > button { min-height: 36px; }
 .settings-form > button { min-height: 36px; }
 
@@ -176,6 +190,8 @@ a { color: var(--highlight); }
 .settings-dialog .password { gap: .35rem; }
 @media (max-width: 550px) {
   .settings-dialog .settings-tabs { gap: .3rem; }
+  .settings-dialog-wide .settings-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-dialog-wide .settings-tabs > button { justify-content: flex-start; height: auto; padding-block: .35rem; white-space: normal; text-align: start; }
 }
 .password { position: relative; }
 .password input { height: 36px; padding-inline-end: 2.7rem; }
