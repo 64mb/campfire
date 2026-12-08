@@ -30,7 +30,14 @@ function App() {
   const registering = () => server()?.initialized === false || Boolean(invite && inviteName());
   const accountName = () => inviteName() || server()?.name || "Campfire";
   const logo = () => <Show when={server()?.logo_url} fallback={<b aria-hidden="true">♨</b>}>
-    {url => <img class="brand-mark" src={url()} alt="" />}
+    {url => {
+      const thumbnail = () => {
+        const path = new URL(url(), document.baseURI);
+        path.searchParams.set("size", "small");
+        return path.href;
+      };
+      return <img class="brand-mark" src={thumbnail()} alt="" width="29" height="29" />;
+    }}
   </Show>;
   const [user, setUser] = createSignal<User>();
   const [ready, setReady] = createSignal(false);

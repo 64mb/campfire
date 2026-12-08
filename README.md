@@ -130,8 +130,8 @@ path. See the [design notes](docs/voice-research.md).
   client shell is served with `Cache-Control: no-store`, and its hashed assets use
   immutable caching. On seven cold Chromium loads of the same authenticated test
   room through the local Rust HTTP proxy, median time to the first visible message
-  went from 124 ms to 97 ms. Resource transfer fell from 1,004 KiB to 112 KiB and
-  requests from 158 to 13. These measurements use a small local fixture and
+  went from 120 ms to 76 ms. Resource transfer fell from 1,004 KiB to 178 KiB and
+  requests from 158 to 16. These measurements use a small local fixture and
   exclude network latency and the initial HTML transfer.
 
 - The web interface selects English or Russian from the browser's language preferences.
