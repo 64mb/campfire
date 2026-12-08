@@ -76,6 +76,8 @@ export function RichEditor(props: {
   body: string;
   roomId: number;
   label: string;
+  placeholder?: string;
+  rows?: number;
   text: Text;
   ready: (editor: EditorValue) => void;
 }) {
@@ -91,7 +93,8 @@ export function RichEditor(props: {
       element.className = "lexxy-content min-w-0 rounded-lg border";
       element.setAttribute("aria-label", props.label);
       element.setAttribute("aria-multiline", "true");
-      element.setAttribute("rows", "3");
+      element.setAttribute("rows", String(props.rows ?? 3));
+      if (props.placeholder) element.setAttribute("placeholder", props.placeholder);
       element.setAttribute("value", props.body);
       const mentions = document.createElement("lexxy-prompt");
       mentions.setAttribute("trigger", "@");
@@ -159,7 +162,7 @@ export function RichComposeDialog(props: {
         setDraft({ body: draftHtml(props.draft) });
         part.onClick?.(event);
       }}><Icon name="text" /></Button>} />
-    <DialogContent class="settings-dialog" showCloseButton={false}>
+    <DialogContent class="settings-dialog rich-compose-dialog" showCloseButton={false}>
       <DialogTitle>{t("Format message", "Форматировать сообщение")}</DialogTitle>
       <DialogClose ref={node => { close = node; }} class="settings-close grid place-items-center" aria-label={t("Close", "Закрыть")}>
         <Icon name="close" />
@@ -167,10 +170,13 @@ export function RichComposeDialog(props: {
       <form class="settings-form min-w-0" onSubmit={send}>
         <Show when={draft()} keyed>{draft =>
           <RichEditor assets={props.assets} body={draft.body} roomId={props.roomId} text={t}
-            label={t("Message", "Сообщение")} ready={setEditor} />
+            label={t("Message", "Сообщение")} placeholder={t("Write a message…", "Напишите сообщение…")}
+            rows={10} ready={setEditor} />
         }</Show>
         <Show when={notice()}><p role="alert">{notice()}</p></Show>
-        <Button type="submit" disabled={!editor() || busy()}><Icon name="send" />{t("Send", "Отправить")}</Button>
+        <div class="rich-compose-actions">
+          <Button type="submit" disabled={!editor() || busy()}><Icon name="send" />{t("Send", "Отправить")}</Button>
+        </div>
       </form>
     </DialogContent>
   </Dialog>;

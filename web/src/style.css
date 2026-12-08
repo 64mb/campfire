@@ -184,3 +184,23 @@ a { color: var(--ember); }
   padding: .45rem .65rem;
 }
 .settings-form input[type="file"]::file-selector-button { margin-inline-end: .5rem; }
+
+.rich-compose-dialog {
+  width: min(100% - 2rem, 720px);
+  max-width: 720px;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.rich-compose-dialog lexxy-editor {
+  --lexxy-editor-padding: .85rem;
+  --lexxy-color-selected-hover: color-mix(in oklch, var(--raised), var(--ink) 9%);
+  border: 1px solid var(--input);
+  border-radius: .75rem;
+  background: color-mix(in oklch, var(--input) 30%, var(--panel));
+}
+.rich-compose-dialog .lexxy-editor__content {
+  min-block-size: min(32dvh, 15rem);
+  max-block-size: 45dvh;
+  overflow-y: auto;
+}
+.rich-compose-actions { display: flex; justify-content: flex-end; }
+.rich-compose-actions button { min-width: 6rem; min-height: 36px; }
