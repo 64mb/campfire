@@ -591,7 +591,7 @@ function App() {
         </div>
       </Show>
     </Show>
-    <Show when={preview()}>{file => <dialog class="image-dialog" ref={dialog => queueMicrotask(() => dialog.showModal())} onClose={() => setPreview(undefined)}>
+    <Show when={preview()}>{file => <dialog class="image-dialog" aria-label={text("Image preview", "Просмотр изображения")} ref={dialog => queueMicrotask(() => dialog.showModal())} onClose={() => setPreview(undefined)}>
       <form method="dialog"><Button type="submit" variant="ghost" size="icon" aria-label={text("Close", "Закрыть")}><Icon name="close" /></Button></form>
       <img src={file().url} alt={file().filename} />
       <a href={file().url} download>{file().filename}</a>
