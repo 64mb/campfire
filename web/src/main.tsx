@@ -1,3 +1,4 @@
+import { Icon } from "./icons";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { render } from "@solidjs/web";
 import { Button } from "~/components/ui/button";
@@ -20,7 +21,7 @@ const initialLanguage = (): Language =>
 function App() {
   const [language, setLanguage] = createSignal(initialLanguage());
   const text = (en: string, ru: string) => language() === "ru" ? ru : en;
-  const [server, setServer] = createSignal<{ initialized: boolean; name: string | null; logo_url: string | null; custom_styles?: string | null; vapid_public_key?: string | null; editor_module_url?: string; editor_stylesheet_url?: string }>();
+  const [server, setServer] = createSignal<{ initialized: boolean; name: string | null; logo_url: string | null; logo_attached?: boolean; custom_styles?: string | null; vapid_public_key?: string | null; editor_module_url?: string; editor_stylesheet_url?: string }>();
   const invite = location.pathname.match(/^\/join\/([^/]+)\/?$/)?.[1];
   const [inviteName, setInviteName] = createSignal<string>();
   const editorAssets = () => {
@@ -29,7 +30,7 @@ function App() {
   };
   const registering = () => server()?.initialized === false || Boolean(invite && inviteName());
   const accountName = () => inviteName() || server()?.name || "Campfire";
-  const logo = () => <Show when={server()?.logo_url} fallback={<b aria-hidden="true">♨</b>}>
+  const logo = () => <Show when={server()?.logo_attached && server()?.logo_url} fallback={<span class="brand-mark brand-symbol"><Icon name="flame" /></span>}>
     {url => {
       const thumbnail = () => {
         const path = new URL(url(), document.baseURI);
@@ -404,18 +405,32 @@ function App() {
   const languageControl = () => <Button variant="ghost" size="icon"
     aria-label={text("Switch to Russian", "Переключить на английский")}
     onClick={() => selectLanguage(language() === "ru" ? "en" : "ru")}>
-    {language() === "ru" ? "🇷🇺" : "🇺🇸"}
+    <span class="language-flag" aria-hidden="true">{language() === "ru" ? "🇷🇺" : "🇺🇸"}</span>
   </Button>;
 
+  const neutralAvatar = (value: string) => {
+    const url = new URL(value, document.baseURI);
+    if (url.origin === location.origin) url.searchParams.set("theme", "neutral");
+    return url.href;
+  };
+
   const avatar = (person: User) => <Avatar class="avatar" aria-hidden="true">
-    <Show when={person.avatar_url}>{url => <AvatarImage src={url()} alt="" class="rounded-[9px]" />}</Show>
+    <Show when={person.avatar_url}>{url => <AvatarImage src={neutralAvatar(url())} alt="" class="rounded-[9px]" />}</Show>
     <AvatarFallback class="rounded-[9px]">{person.name.split(/\s+/).slice(0, 2).map(name => name[0]).join("").toUpperCase()}</AvatarFallback>
   </Avatar>;
+
+  const visibleRooms = () => rooms().filter(room => room.involvement !== "invisible");
+  const roomLink = (item: Room) => <Button variant="ghost" class="room-link" aria-current={item.id === selected() ? "page" : undefined}
+    onClick={() => void openRoom(item.id).catch(report)}>
+    <Icon name={item.kind === "direct" ? "message" : item.kind === "closed" ? "lock" : "hash"} />
+    <span class="room-name">{item.name}</span>
+    <Show when={item.unread}><i class="unread-dot" aria-label={text("Unread", "Непрочитанное")} /></Show>
+  </Button>;
 
   return <>
     <Show when={server()?.custom_styles}>{styles => <style>{styles()}</style>}</Show>
     <Show when={error()}><div class="notice" role="alert">
-      {error()} <Button variant="ghost" size="icon" aria-label={text("Dismiss", "Закрыть")} onClick={() => setError("")}>×</Button>
+      {error()} <Button variant="ghost" size="icon" aria-label={text("Dismiss", "Закрыть")} onClick={() => setError("")}><Icon name="close" /></Button>
     </div></Show>
     <Show when={ready()} fallback={<div class="startup" role="status">{text("Connecting…", "Подключаемся…")}</div>}>
       <Show when={user()} fallback={
@@ -428,11 +443,11 @@ function App() {
               <label>{text("Email", "Почта")}<Input type="email" name={registering() ? "user[email_address]" : "email_address"} autocomplete="username" required /></label>
               <label>{text("Password", "Пароль")}<span class="password">
                 <Input type={showPassword() ? "text" : "password"} name={registering() ? "user[password]" : "password"} autocomplete={registering() ? "new-password" : "current-password"} required />
-                <Button type="button" variant="ghost" aria-pressed={showPassword() ? "true" : "false"} onClick={() => setShowPassword(value => !value)}>
-                  {showPassword() ? text("Hide", "Скрыть") : text("Show", "Показать")}
+                <Button type="button" variant="ghost" size="icon" aria-label={showPassword() ? text("Hide password", "Скрыть пароль") : text("Show password", "Показать пароль")} aria-pressed={showPassword() ? "true" : "false"} onClick={() => setShowPassword(value => !value)}>
+                  <Icon name={showPassword() ? "eyeOff" : "eye"} />
                 </Button>
               </span></label>
-              <Button type="submit" disabled={busy()}>{registering() ? text("Create account", "Создать аккаунт") : text("Sign in", "Войти")}</Button>
+              <Button type="submit" disabled={busy()}><Icon name={registering() ? "user" : "login"} />{registering() ? text("Create account", "Создать аккаунт") : text("Sign in", "Войти")}</Button>
             </form>
           </div>
         </main>
@@ -441,16 +456,24 @@ function App() {
           <aside class="sidebar" onKeyDown={event => { if (event.key === "Escape") closeNav(); }}>
             <header class="brand">{logo()}<span>{accountName()}</span>
               <Button ref={node => { navClose = node; }} class="nav-close" variant="ghost" size="icon"
-                aria-label={text("Close rooms", "Закрыть комнаты")} onClick={closeNav}>×</Button>
+                aria-label={text("Close rooms", "Закрыть комнаты")} onClick={closeNav}><Icon name="close" /></Button>
             </header>
             <nav aria-label={text("Rooms", "Комнаты")}>
-              <div class="room-list-head"><h2>{text("Rooms", "Комнаты")}</h2>
+              <div class="room-list-head"><h2>{text("Channels", "Каналы")}</h2>
                 <CreateRoom text={text} currentUserId={user()!.id} created={id => void loadRooms().then(data => data && openRoom(id)).catch(report)} />
               </div>
-              <For each={rooms().filter(item => item.involvement !== "invisible")}>{item => <Button variant="ghost" class="room-link" aria-current={item.id === selected() ? "page" : undefined}
-                onClick={() => void openRoom(item.id).catch(report)}>
-                <span aria-hidden="true">{item.kind === "direct" ? "@" : "#"}</span><span class="room-name">{item.name}</span><Show when={item.unread}><i class="unread-dot" aria-label={text("Unread", "Непрочитанное")} /></Show>
-              </Button>}</For>
+              <For each={visibleRooms().filter(item => item.kind !== "direct")}>{item => <div class="channel-row">
+                {roomLink(item)}
+                <Show when={item.id === selected() && members().length}>
+                  <ul class="channel-members" aria-label={text("Channel members", "Участники канала")}>
+                    <For each={members()}>{person => <li>{avatar(person)}<span title={person.name}>{person.name}</span></li>}</For>
+                  </ul>
+                </Show>
+              </div>}</For>
+              <Show when={visibleRooms().some(item => item.kind === "direct")}>
+                <h2 class="direct-heading">{text("Direct messages", "Личные сообщения")}</h2>
+                <For each={visibleRooms().filter(item => item.kind === "direct")}>{roomLink}</For>
+              </Show>
             </nav>
             <footer>{avatar(user()!)} <span>{user()?.name}</span>
               <Settings text={text} logout={logout} currentUserId={user()!.id} vapidPublicKey={server()?.vapid_public_key}
@@ -464,7 +487,7 @@ function App() {
           <Show when={nav()}><button class="scrim" aria-label={text("Close rooms", "Закрыть комнаты")} onClick={closeNav} /></Show>
           <main class="chat" inert={nav()}>
             <header class="chat-head">
-              <Button ref={node => { navTrigger = node; }} class="nav-trigger" variant="ghost" size="icon" aria-label={text("Open rooms", "Открыть комнаты")} onClick={openNav}>☰</Button>
+              <Button ref={node => { navTrigger = node; }} class="nav-trigger" variant="ghost" size="icon" aria-label={text("Open rooms", "Открыть комнаты")} onClick={openNav}><Icon name="menu" /></Button>
               <strong>{room() ? `# ${room()?.name}` : text("Rooms", "Комнаты")}</strong>
               <Show when={detail()}>{current => <CreateRoom text={text} currentUserId={user()!.id} room={current()} created={id =>
                 void loadRooms().then(data => data && openRoom(id, false)).catch(report)} removed={() => void loadRooms().then(data => {
@@ -478,7 +501,7 @@ function App() {
                 }).catch(report)} />}</Show>
               <VoiceControls roomId={selected()} roomName={room()?.name} userId={user()!.id} language={language()} />
               <Button variant="ghost" size="icon" aria-label={text("Search messages", "Поиск по сообщениям")}
-                aria-expanded={searchOpen() ? "true" : "false"} onClick={() => setSearchOpen(value => !value)}><span class="search-icon" aria-hidden="true" /></Button>
+                aria-expanded={searchOpen() ? "true" : "false"} onClick={() => setSearchOpen(value => !value)}><Icon name="search" /></Button>
               {languageControl()}
             </header>
             <Show when={searchOpen()}>
@@ -486,7 +509,7 @@ function App() {
                 <form onSubmit={search}>
                   <Input name="q" autofocus autocomplete="off" required placeholder={text("Search all rooms", "Поиск по всем комнатам")}
                     aria-label={text("Search all rooms", "Поиск по всем комнатам")} />
-                  <Button type="submit">{text("Search", "Найти")}</Button>
+                  <Button type="submit"><Icon name="search" />{text("Search", "Найти")}</Button>
                 </form>
                 <Show when={results()}>{items => <ul>
                   <Show when={!items().length}><li>{text("No messages found", "Сообщения не найдены")}</li></Show>
@@ -515,7 +538,7 @@ function App() {
                         <button class="preview" type="button" onClick={() => setPreview(file())}>
                           <img src={file().url} alt={file().filename} loading="lazy" />
                         </button> :
-                        <a class="file" href={file().url} download>{file().filename} <span aria-hidden="true">↓</span></a>
+                        <a class="file" href={file().url} download><Icon name="file" />{file().filename}<Icon name="download" /></a>
                     }</Show>
                     <MessageActions message={message} current={user()!} text={text}
                       update={updated => { if (selected() === updated.room.id) append([updated]); }}
@@ -531,32 +554,30 @@ function App() {
               <Show when={attachment()}>{file => <div class="attachment-draft">
                 <span>{file().name}</span>
                 <Button type="button" size="icon-sm" variant="ghost" aria-label={text("Remove attachment", "Убрать вложение")}
-                  onClick={() => setAttachment(undefined)}>×</Button>
+                  onClick={() => setAttachment(undefined)}><Icon name="close" /></Button>
               </div>}</Show>
               <form class="compose" onSubmit={send}>
                 <input type="file" hidden ref={upload} onChange={event => {
                   setAttachment(event.currentTarget.files?.[0]);
                   event.currentTarget.value = "";
                 }} />
-                <Button variant="ghost" size="icon" type="button" aria-label={text("Attach file", "Прикрепить файл")} onClick={() => upload?.click()}>＋</Button>
+                <Button variant="ghost" size="icon" type="button" aria-label={text("Attach file", "Прикрепить файл")} onClick={() => upload?.click()}><Icon name="paperclip" /></Button>
                 <Input value={draft()} onValueChange={value => saveDraft(selected()!, value)}
                   placeholder={text(`Message #${room()?.name}`, `Сообщение в #${room()?.name}`)}
                   aria-label={text("Message", "Сообщение")} />
                 <Show when={editorAssets()}>{assets => <RichComposeDialog text={text} roomId={selected()!}
                   draft={draft()} assets={assets()} onSubmit={sendBody} />}</Show>
                 <Button type="submit" size="icon" disabled={busy() || (!draft().trim() && !attachment())}
-                  aria-label={text("Send", "Отправить")}>↑</Button>
+                  aria-label={text("Send", "Отправить")}><Icon name="send" /></Button>
               </form>
             </Show>
           </main>
-          <aside class="members"><h2>{text("Members", "Участники")}</h2>
-            <For each={members()}>{person => <div>{avatar(person)} {person.name}</div>}</For>
-          </aside>
+
         </div>
       </Show>
     </Show>
     <Show when={preview()}>{file => <dialog class="image-dialog" ref={dialog => queueMicrotask(() => dialog.showModal())} onClose={() => setPreview(undefined)}>
-      <form method="dialog"><Button type="submit" variant="ghost" size="icon" aria-label={text("Close", "Закрыть")}>×</Button></form>
+      <form method="dialog"><Button type="submit" variant="ghost" size="icon" aria-label={text("Close", "Закрыть")}><Icon name="close" /></Button></form>
       <img src={file().url} alt={file().filename} />
       <a href={file().url} download>{file().filename}</a>
     </dialog>}</Show>

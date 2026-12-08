@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, Show } from "solid-js";
+import { Icon } from "./icons";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "~/components/ui/dialog";
 
@@ -157,17 +158,19 @@ export function RichComposeDialog(props: {
         setNotice("");
         setDraft({ body: draftHtml(props.draft) });
         part.onClick?.(event);
-      }}><b aria-hidden="true">Aa</b></Button>} />
+      }}><Icon name="text" /></Button>} />
     <DialogContent class="settings-dialog" showCloseButton={false}>
       <DialogTitle>{t("Format message", "Форматировать сообщение")}</DialogTitle>
-      <DialogClose ref={node => { close = node; }} class="settings-close" aria-label={t("Close", "Закрыть")}>×</DialogClose>
+      <DialogClose ref={node => { close = node; }} class="settings-close grid place-items-center" aria-label={t("Close", "Закрыть")}>
+        <Icon name="close" />
+      </DialogClose>
       <form class="settings-form min-w-0" onSubmit={send}>
         <Show when={draft()} keyed>{draft =>
           <RichEditor assets={props.assets} body={draft.body} roomId={props.roomId} text={t}
             label={t("Message", "Сообщение")} ready={setEditor} />
         }</Show>
         <Show when={notice()}><p role="alert">{notice()}</p></Show>
-        <Button type="submit" disabled={!editor() || busy()}>{t("Send", "Отправить")}</Button>
+        <Button type="submit" disabled={!editor() || busy()}><Icon name="send" />{t("Send", "Отправить")}</Button>
       </form>
     </DialogContent>
   </Dialog>;

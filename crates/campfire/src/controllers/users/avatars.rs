@@ -26,9 +26,10 @@ pub async fn show(c: &mut Ctx) -> Result {
     c.use_live_response(); // `include ActiveStorage::Streaming`
     concerns::before_actions(c, Before::default()).await?;
     let user = from_avatar_token(c).await?;
+    let neutral = c.param_str("theme") == Some("neutral");
 
     let freshness = Freshness {
-        etag: Some(cache_key_with_version("users", user.id, user.updated_at.jiff())),
+        etag: Some(cache_key_with_version(if neutral { "users-neutral" } else { "users" }, user.id, user.updated_at.jiff())),
         template: template_found(c).then(|| TEMPLATE_DIGEST.to_string()),
         ..Freshness::default()
     };
@@ -43,7 +44,7 @@ pub async fn show(c: &mut Ctx) -> Result {
     } else if user.is_bot() {
         render_default_bot(c)
     } else {
-        render_initials(c, &user)
+        render_initials(c, &user, neutral)
     }
 }
 
@@ -91,8 +92,8 @@ fn render_default_bot(c: &mut Ctx) -> Result {
 }
 
 /// `render formats: :svg` (`users/avatars/show.svg.erb`).
-fn render_initials(c: &mut Ctx, user: &User) -> Result {
-    let svg = AvatarSvg { user_id: user.id, initials: user.initials() }.render().map_err(Error::internal)?;
+fn render_initials(c: &mut Ctx, user: &User, neutral: bool) -> Result {
+    let svg = AvatarSvg { user_id: user.id, initials: user.initials(), neutral }.render().map_err(Error::internal)?;
     // `Vary: Accept` like any render when the format came from a non-browser `Accept` (e.g.
     // `image/*`); a browser's image `Accept` ends in `*/*`, so it usually doesn't apply.
     Ok(c.render_as(campfire_kit::StatusCode::OK, "image/svg+xml; charset=utf-8", svg))

@@ -1,6 +1,7 @@
 import { For, Portal, Show } from "@solidjs/web";
 import { createEffect, createSignal } from "solid-js";
 import { VoiceSession } from "../../crates/assets/overrides/voice_session.js";
+import { Icon } from "./icons";
 import { Button } from "./components/ui/button";
 
 interface VoiceControlsProps {
@@ -93,6 +94,7 @@ export function VoiceControls(props: VoiceControlsProps) {
           aria-expanded={isOpen() ? "true" : "false"}
           onClick={togglePanel}
         >
+          <Icon name="headphones" />
           {call() ? t("In voice", "В звонке") : voiceLabel()}
         </Button>
       </Show>
@@ -123,7 +125,7 @@ export function VoiceControls(props: VoiceControlsProps) {
             <div class="mt-3 flex flex-wrap gap-2">
               <Show when={!call() && !state().noticeRoom && status()?.enabled}>
                 <Button type="button" disabled={!status()?.available} onClick={() => session.joinRoom()}>
-                  {t("Join voice", "Войти в звонок")}
+                  <Icon name="headphones" />{t("Join voice", "Войти в звонок")}
                 </Button>
               </Show>
               <Show when={call()}>
@@ -131,21 +133,23 @@ export function VoiceControls(props: VoiceControlsProps) {
                   type="button" variant="outline" aria-pressed={call()?.muted || call()?.deafened ? "true" : "false"}
                   disabled={call()?.deafened} onClick={() => session.toggleMute()}
                 >
+                  <Icon name={call()?.muted || call()?.deafened ? "micOff" : "mic"} />
                   {t("Mute microphone", "Выключить микрофон")}
                 </Button>
                 <Button
                   type="button" variant="outline" aria-pressed={call()?.deafened ? "true" : "false"}
                   onClick={() => session.toggleDeafen()}
                 >
+                  <Icon name={call()?.deafened ? "volumeOff" : "volume"} />
                   {t("Deafen", "Выключить звук")}
                 </Button>
                 <Show when={call()?.connection?.playBlocked}>
                   <Button type="button" variant="outline" onClick={() => session.playAll()}>
-                    {t("Play call audio", "Включить звук звонка")}
+                    <Icon name="volume" />{t("Play call audio", "Включить звук звонка")}
                   </Button>
                 </Show>
                 <Button type="button" variant="destructive" onClick={() => session.leaveCall()}>
-                  {t("Leave voice", "Выйти из звонка")}
+                  <Icon name="phoneOff" />{t("Leave voice", "Выйти из звонка")}
                 </Button>
               </Show>
               <Show when={status()?.can_manage && !state().noticeRoom && (!call() || state().room === room())}>
@@ -153,13 +157,14 @@ export function VoiceControls(props: VoiceControlsProps) {
                   disabled={room()?.managing || (!status()?.enabled && !status()?.available)}
                   onClick={() => session.toggleRoom()}
                 >
+                  <Icon name={status()?.enabled ? "micOff" : "mic"} />
                   {status()?.enabled
                     ? t("Disable voice", "Выключить голосовой чат")
                     : t("Enable voice", "Включить голосовой чат")}
                 </Button>
               </Show>
               <Show when={!call()}>
-                <Button type="button" variant="ghost" onClick={closePanel}>{t("Close", "Закрыть")}</Button>
+                <Button type="button" variant="ghost" onClick={closePanel}><Icon name="close" />{t("Close", "Закрыть")}</Button>
               </Show>
             </div>
           </section>

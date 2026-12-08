@@ -127,6 +127,8 @@ path. See the [design notes](docs/voice-research.md).
   room, message, sign-in, first-run and invitation pages. The production image includes the
   client. For local builds, run `npm ci` and `npm run build` in `web/`, then set
   `CAMPFIRE_WEB_DIST` to the absolute path of `web/dist` when running Cargo. The
+  sidebar separates channels and direct messages, with members listed under the active
+  channel. The Solid client uses neutral generated avatars and a monochrome default logo. The
   client shell is served with `Cache-Control: no-store`, and its hashed assets use
   immutable caching. On seven cold Chromium loads of the same authenticated test
   room through the local Rust HTTP proxy, median time to the first visible message

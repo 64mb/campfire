@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { api } from "./api";
+import { Icon } from "./icons";
 import { Button } from "~/components/ui/button";
 
 type Text = (en: string, ru: string) => string;
@@ -112,7 +113,7 @@ export function NotificationSettings(props: { text: Text; vapidPublicKey?: strin
     <h3 class="font-semibold">{t("Notifications", "Уведомления")}</h3>
     <Show when={props.vapidPublicKey && supported() && !enabled()}>
       <Button type="button" class="justify-self-start" variant="outline" disabled={busy()} onClick={enable}>
-        {t("Enable on this device", "Включить на этом устройстве")}
+        <Icon name="bell" />{t("Enable on this device", "Включить на этом устройстве")}
       </Button>
     </Show>
     <Show when={!props.vapidPublicKey || !supported()}>
@@ -127,11 +128,11 @@ export function NotificationSettings(props: { text: Text; vapidPublicKey?: strin
       <div class="flex flex-wrap gap-2">
         <Show when={props.vapidPublicKey}>
           <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => sendTest(subscription)}>
-            {t("Send test", "Отправить пробное")}
+            <Icon name="send" />{t("Send test", "Отправить пробное")}
           </Button>
         </Show>
         <Button type="button" variant="ghost" size="sm" disabled={busy()} onClick={() => remove(subscription)}>
-          {t("Disable", "Отключить")}
+          <Icon name="close" />{t("Disable", "Отключить")}
         </Button>
       </div>
     </div>}</For>

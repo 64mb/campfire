@@ -86,6 +86,7 @@ pub struct AutocompletableTemplate<'a> {
 #[derive(Template)]
 #[template(path = "users/avatars/show.svg")]
 pub struct AvatarSvg {
+    pub neutral: bool,
     pub user_id: i64,
     /// `User#initials`.
     pub initials: String,

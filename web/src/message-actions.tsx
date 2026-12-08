@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
+import { Icon } from "./icons";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
@@ -80,7 +81,7 @@ export function MessageActions(props: {
       <div class="boosts">
         <For each={props.message.boosts}>{boost => boost.booster.id === props.current.id
           ? <Button type="button" size="xs" variant="outline" aria-label={t("Remove boost", "Убрать реакцию")}
-            onClick={() => void removeBoost(boost.id)}>{boost.content} ×</Button>
+            onClick={() => void removeBoost(boost.id)}>{boost.content}<Icon name="close" /></Button>
           : <span title={boost.booster.name}>{boost.content}</span>}</For>
       </div>
     </Show>
@@ -89,10 +90,12 @@ export function MessageActions(props: {
         class="message-actions" aria-label={t("Message actions", "Действия с сообщением")} onClick={event => {
           part.onClick?.(event);
           void loadEditable();
-        }}>⋯</Button>} />
+        }}><Icon name="more" /></Button>} />
       <DialogContent class="settings-dialog" showCloseButton={false}>
         <DialogTitle>{t("Message actions", "Действия с сообщением")}</DialogTitle>
-        <DialogClose ref={node => { close = node; }} class="settings-close" aria-label={t("Close", "Закрыть")}>×</DialogClose>
+        <DialogClose ref={node => { close = node; }} class="settings-close grid place-items-center" aria-label={t("Close", "Закрыть")}>
+          <Icon name="close" />
+        </DialogClose>
         <Show when={canEdit()}>
           <form class="settings-form min-w-0" onSubmit={event => mutate(event, "edit")}>
             <strong>{t("Edit message", "Редактировать сообщение")}</strong>
@@ -104,18 +107,18 @@ export function MessageActions(props: {
                   setEditorReady(true);
                 }} />}
             </Show>
-            <Button type="submit" disabled={busy() || !editorReady()}>{t("Save", "Сохранить")}</Button>
+            <Button type="submit" disabled={busy() || !editorReady()}><Icon name="save" />{t("Save", "Сохранить")}</Button>
           </form>
         </Show>
         <form class="settings-form" onSubmit={event => mutate(event, "boost")}>
           <label>{t("Add a boost", "Добавить реакцию")}<Input name="boost[content]" required /></label>
-          <Button type="submit" variant="secondary" disabled={busy()}>{t("Add", "Добавить")}</Button>
+          <Button type="submit" variant="secondary" disabled={busy()}><Icon name="plus" />{t("Add", "Добавить")}</Button>
         </form>
         <Show when={canEdit()}>
           <form onSubmit={event => {
             if (confirm(t("Delete this message?", "Удалить сообщение?"))) return mutate(event, "delete");
             event.preventDefault();
-          }}><Button type="submit" variant="destructive" disabled={busy()}>{t("Delete message", "Удалить сообщение")}</Button></form>
+          }}><Button type="submit" variant="destructive" disabled={busy()}><Icon name="trash" />{t("Delete message", "Удалить сообщение")}</Button></form>
         </Show>
         <Show when={notice()}><div role="alert">{notice()}</div></Show>
       </DialogContent>

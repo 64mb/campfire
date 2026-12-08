@@ -17,7 +17,7 @@ async function signIn(page, account) {
   await page.locator("input[name=email_address]").fill(account.email);
   const password = page.locator("input[name=password]");
   await password.fill(account.password);
-  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
   assert.equal(await password.getAttribute("type"), "text");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("log", { name: "Messages" }).waitFor();

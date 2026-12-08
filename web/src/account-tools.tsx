@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
 import { api, type User } from "./api";
+import { Icon } from "./icons";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -114,7 +115,7 @@ export function AccountTools(props: {
         <Input name="user[webhook_url]" type="url" defaultValue={formProps.bot?.webhook_url ?? ""} />
       </label>
       <label class="grid gap-1">{t("Avatar", "Аватар")}<Input name="user[avatar]" type="file" accept="image/*" /></label>
-      <Button type="submit" class="justify-self-start" disabled={busy()}>{t("Save bot", "Сохранить бота")}</Button>
+      <Button type="submit" class="justify-self-start" disabled={busy()}><Icon name="save" />{t("Save bot", "Сохранить бота")}</Button>
     </form>;
   }
 
@@ -124,16 +125,16 @@ export function AccountTools(props: {
         <Input readonly value={props.account.invite_url} onFocus={event => event.currentTarget.select()} />
       </label>
       <div class="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={copyInvite}>{t("Copy", "Копировать")}</Button>
+        <Button type="button" variant="outline" size="sm" onClick={copyInvite}><Icon name="copy" />{t("Copy", "Копировать")}</Button>
         <Button type="button" variant="outline" size="sm" aria-expanded={showQr() ? "true" : "false"} onClick={() => setShowQr(shown => !shown)}>
-          {t("QR code", "QR-код")}
+          <Icon name="qrCode" />{t("QR code", "QR-код")}
         </Button>
         <Show when={props.account.can_administer}>
           <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => {
             if (confirm(t("Replace the current invite link?", "Заменить текущую ссылку-приглашение?"))) {
               void accountChange("/account/join_code", "POST");
             }
-          }}>{t("Reset link", "Обновить ссылку")}</Button>
+          }}><Icon name="refresh" />{t("Reset link", "Обновить ссылку")}</Button>
         </Show>
       </div>
       <Show when={showQr()}><img class="size-44 rounded-lg bg-white p-2" src={qrPath(props.account.invite_url)}
@@ -154,21 +155,22 @@ export function AccountTools(props: {
               <Show when={person.status === "banned"} fallback={<>
                 <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => memberRole(person,
                   person.role === "administrator" ? "member" : "administrator")}>
+                  <Icon name={person.role === "administrator" ? "user" : "shield"} />
                   {person.role === "administrator" ? t("Make member", "Сделать участником") : t("Make admin", "Сделать администратором")}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" disabled={busy()} onClick={() => {
                   if (confirm(t(`Remove ${person.name} from this server?`, `Удалить ${person.name} с сервера?`))) {
                     void accountChange(`/account/users/${person.id}`, "DELETE");
                   }
-                }}>{t("Remove", "Удалить")}</Button>
+                }}><Icon name="trash" />{t("Remove", "Удалить")}</Button>
                 <Button type="button" variant="destructive" size="sm" disabled={busy()} onClick={() => {
                   if (confirm(t(`Ban ${person.name} and delete their messages?`, `Заблокировать ${person.name} и удалить его сообщения?`))) {
                     void accountChange(`/users/${person.id}/ban`, "POST");
                   }
-                }}>{t("Ban", "Заблокировать")}</Button>
+                }}><Icon name="ban" />{t("Ban", "Заблокировать")}</Button>
               </>}>
                 <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => accountChange(`/users/${person.id}/ban`, "DELETE")}>
-                  {t("Unban", "Разблокировать")}
+                  <Icon name="check" />{t("Unban", "Разблокировать")}
                 </Button>
               </Show>
             </div>
@@ -184,7 +186,7 @@ export function AccountTools(props: {
             <img class="size-9 rounded-lg object-cover" src={props.account.logo_url ?? undefined} alt={t("Server logo", "Логотип сервера")} />
           </Show>
           <Button type="button" variant="outline" disabled={busy()} onClick={() => accountChange("/account/logo", "DELETE")}>
-            {t("Remove server logo", "Удалить логотип сервера")}
+            <Icon name="trash" />{t("Remove server logo", "Удалить логотип сервера")}
           </Button>
         </div>
       </Show>
@@ -200,22 +202,22 @@ export function AccountTools(props: {
             <Show when={bot.rooms.length}><p class="text-sm text-muted-foreground">{bot.rooms.map(room => room.name).join(", ")}</p></Show>
             <div class="flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() =>
-                setEditingBot(id => id === bot.user.id ? undefined : bot.user.id)}>{t("Edit", "Изменить")}</Button>
+                setEditingBot(id => id === bot.user.id ? undefined : bot.user.id)}><Icon name="edit" />{t("Edit", "Изменить")}</Button>
               <Button type="button" variant="outline" size="sm" disabled={busy()} onClick={() => {
                 if (confirm(t("Reset the key used by this bot?", "Обновить ключ этого бота?"))) {
                   void botChange(`/account/bots/${bot.user.id}/key`, "PATCH");
                 }
-              }}>{t("Reset key", "Обновить ключ")}</Button>
+              }}><Icon name="refresh" />{t("Reset key", "Обновить ключ")}</Button>
               <Button type="button" variant="ghost" size="sm" disabled={busy()} onClick={() => {
                 if (confirm(t(`Remove ${bot.user.name}?`, `Удалить ${bot.user.name}?`))) {
                   void botChange(`/account/bots/${bot.user.id}`, "DELETE");
                 }
-              }}>{t("Remove", "Удалить")}</Button>
+              }}><Icon name="trash" />{t("Remove", "Удалить")}</Button>
             </div>
             <Show when={editingBot() === bot.user.id}><BotForm bot={bot} /></Show>
           </section>}</For>
           <Button type="button" class="justify-self-start" variant="outline" size="sm" aria-expanded={addingBot() ? "true" : "false"}
-            onClick={() => setAddingBot(shown => !shown)}>{t("Add bot", "Добавить бота")}</Button>
+            onClick={() => setAddingBot(shown => !shown)}><Icon name="plus" />{t("Add bot", "Добавить бота")}</Button>
           <Show when={addingBot()}><BotForm /></Show>
         </div>
       </details>
@@ -230,7 +232,7 @@ export function AccountTools(props: {
             <textarea name="account[custom_styles]" class="min-h-28 rounded-lg border bg-transparent p-2 font-mono text-sm"
               value={props.account.custom_styles ?? ""} />
           </label>
-          <Button type="submit" class="justify-self-start" disabled={busy()}>{t("Save styles", "Сохранить стили")}</Button>
+          <Button type="submit" class="justify-self-start" disabled={busy()}><Icon name="save" />{t("Save styles", "Сохранить стили")}</Button>
         </form>
       </details>
     </Show>

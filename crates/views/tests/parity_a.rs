@@ -404,9 +404,10 @@ fn autocompletable_users() {
 fn users_avatars_show() {
     for (name, shown) in [("avatar_david", "David"), ("avatar_three_initials", "Anna Bea Cole")] {
         let user = user(name, shown);
-        let svg = users::AvatarSvg { user_id: user["id"].as_i64().unwrap(), initials: user["initials"].as_str().unwrap().into() }
-            .render()
-            .unwrap();
+        let svg =
+            users::AvatarSvg { neutral: false, user_id: user["id"].as_i64().unwrap(), initials: user["initials"].as_str().unwrap().into() }
+                .render()
+                .unwrap();
         assert_parity(name, "svg", svg.clone());
         assert_eq!(svg, golden(name, "svg"), "{name}: bytes differ");
     }

@@ -17,11 +17,22 @@ pub fn no_content(c: &mut Ctx) -> Result {
 
 pub async fn bootstrap(c: &mut Ctx) -> Result {
     before_actions(c, Before::default().allow_unauthenticated_access()).await?;
-    let account = c.app().read(Account::first).await?;
+    let (account, logo_attached) = c
+        .app()
+        .read(|conn| {
+            let account = Account::first(conn)?;
+            let logo_attached = match &account {
+                Some(account) => presenters::attachments::attached_blob(conn, "Account", account.id, "logo")?.is_some(),
+                None => false,
+            };
+            Ok((account, logo_attached))
+        })
+        .await?;
     let body = json!({
         "initialized": account.is_some(),
         "name": account.as_ref().map(|account| &account.name),
         "logo_url": c.url_for("/account/logo"),
+        "logo_attached": logo_attached,
         "custom_styles": account.as_ref().and_then(|account| account.custom_styles.as_ref()),
         "voice_available": c.app().voice.as_ref().is_some_and(|voice| voice.is_available()),
         "vapid_public_key": c.app().vapid_public_key(),
