@@ -129,7 +129,11 @@ fn run<A: VoiceAudio>(
     };
     let cleanup =
         api.leave_voice(room, &peer.id).map_err(|error| format!("Voice stopped locally, but the server did not confirm leave: {error}"));
-    result.and(cleanup)
+    match (result, cleanup) {
+        (Err(transport), Err(leave)) => Err(format!("{transport}. {leave}")),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 fn media_socket(origin: &str) -> Result<UdpSocket> {
@@ -191,6 +195,7 @@ fn transport<A: VoiceAudio>(
     let mut start_audio = Some(start_audio);
     let mut audio = None;
     let mut sample_index = 0;
+    let mut encoder_epoch = 0;
     let start = Instant::now();
     let mut disconnected_at = start;
     let mut next_frame = start;
@@ -246,6 +251,10 @@ fn transport<A: VoiceAudio>(
                 {
                     let pt = writer.payload_params().next().map(|params| params.pt());
                     if let Some(pt) = pt {
+                        if encoder_epoch != epoch {
+                            encoder.reset_state().map_err(|_| "Could not reset the voice encoder")?;
+                            encoder_epoch = epoch;
+                        }
                         let size = encoder.encode_float(&microphone, &mut compressed).map_err(|_| "Could not encode voice audio")?;
                         let stamp = MediaTime::from_millis(sample_index * 20);
                         sample_index += 1;

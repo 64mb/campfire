@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use cpal::{
-    Device, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
+    Device, FromSample, InputStreamTimestamp, SampleFormat, SizedSample, Stream, StreamInstant, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -94,6 +94,24 @@ fn capture_frame(capture: &mut Consumer<(u64, f32)>, epoch: u64) -> [f32; FRAME]
     frame
 }
 
+#[derive(Default)]
+struct CaptureGate {
+    epoch: u64,
+    not_before: Option<StreamInstant>,
+}
+
+impl CaptureGate {
+    fn accepts(&mut self, epoch: u64, timestamp: InputStreamTimestamp) -> bool {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            // require buffers captured after the device callback observed the transition
+            self.not_before = Some(timestamp.callback);
+            return false;
+        }
+        epoch.is_multiple_of(2) && self.not_before.is_none_or(|cutoff| timestamp.capture >= cutoff)
+    }
+}
+
 fn build_input<T: SizedSample>(
     device: &Device,
     config: &SupportedStreamConfig,
@@ -107,19 +125,16 @@ where
     let channels = usize::from(config.channels());
     let input_rate = config.sample_rate();
     let mut resample = Resampler::new(input_rate, RATE);
-    let mut previous_epoch = 0;
+    let mut gate = CaptureGate::default();
     device
         .build_input_stream(
             config.config(),
-            move |input: &[T], _| {
+            move |input: &[T], info| {
                 let epoch = mic_epoch.load(Ordering::Acquire);
-                if previous_epoch != epoch {
-                    previous_epoch = epoch;
+                if gate.epoch != epoch {
                     resample = Resampler::new(input_rate, RATE);
-                    // the device block may straddle the mute boundary
-                    return;
                 }
-                if !epoch.is_multiple_of(2) {
+                if !gate.accepts(epoch, info.timestamp()) {
                     return;
                 }
                 for frame in input.chunks_exact(channels) {
@@ -185,6 +200,20 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_gate_rejects_all_device_buffers_older_than_unmute() {
+        let instant = StreamInstant::from_nanos;
+        let timestamp = |callback, capture| InputStreamTimestamp { callback: instant(callback), capture: instant(capture) };
+        let mut gate = CaptureGate::default();
+        assert!(gate.accepts(0, timestamp(3, 1)));
+        assert!(!gate.accepts(1, timestamp(6, 2)));
+        assert!(!gate.accepts(1, timestamp(8, 7)));
+        assert!(!gate.accepts(2, timestamp(10, 7)));
+        assert!(!gate.accepts(2, timestamp(11, 8)));
+        assert!(!gate.accepts(2, timestamp(12, 9)));
+        assert!(gate.accepts(2, timestamp(13, 10)));
+    }
 
     #[test]
     fn capture_does_not_send_samples_from_before_or_during_mute() {
