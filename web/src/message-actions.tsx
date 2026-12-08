@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { Icon } from "./icons";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "~/components/ui/dialog";
@@ -20,6 +20,9 @@ export function MessageActions(props: {
   const t = props.text;
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [confirmingDelete, setConfirmingDelete] = createSignal(false);
+  let deleteTrigger: HTMLButtonElement | undefined;
+  let cancelDelete: HTMLButtonElement | undefined;
   const [editable, setEditable] = createSignal<EditableMessage>();
   const [editorReady, setEditorReady] = createSignal(false);
   let close: HTMLButtonElement | undefined;
@@ -42,6 +45,7 @@ export function MessageActions(props: {
 
   async function mutate(event: SubmitEvent, action: "edit" | "delete" | "boost") {
     event.preventDefault();
+    if (busy()) return;
     setNotice("");
     setBusy(true);
     try {
@@ -85,7 +89,7 @@ export function MessageActions(props: {
           : <span title={boost.booster.name}>{boost.content}</span>}</For>
       </div>
     </Show>
-    <Dialog>
+    <Dialog onOpenChange={open => { if (!open) setConfirmingDelete(false); }}>
       <DialogTrigger render={part => <Button {...part} variant="ghost" size="icon-sm"
         class="message-actions" aria-label={t("Message actions", "Действия с сообщением")} onClick={event => {
           part.onClick?.(event);
@@ -115,10 +119,27 @@ export function MessageActions(props: {
           <Button type="submit" variant="secondary" disabled={busy()}><Icon name="plus" />{t("Add", "Добавить")}</Button>
         </form>
         <Show when={canEdit()}>
-          <form onSubmit={event => {
-            if (confirm(t("Delete this message?", "Удалить сообщение?"))) return mutate(event, "delete");
-            event.preventDefault();
-          }}><Button type="submit" variant="destructive" disabled={busy()}><Icon name="trash" />{t("Delete message", "Удалить сообщение")}</Button></form>
+          <Show when={confirmingDelete()} fallback={
+            <Button ref={node => { deleteTrigger = node; }} type="button" variant="destructive" disabled={busy()} onClick={() => {
+              setNotice("");
+              setConfirmingDelete(true);
+              flush();
+              cancelDelete?.focus();
+            }}><Icon name="trash" />{t("Delete message", "Удалить сообщение")}</Button>
+          }>
+            <form class="settings-form" aria-label={t("Delete this message?", "Удалить сообщение?")}
+              onSubmit={event => mutate(event, "delete")}>
+              <strong>{t("Delete this message?", "Удалить сообщение?")}</strong>
+              <div class="flex flex-wrap gap-2">
+                <Button ref={node => { cancelDelete = node; }} type="button" variant="secondary" disabled={busy()} onClick={() => {
+                  setConfirmingDelete(false);
+                  flush();
+                  deleteTrigger?.focus();
+                }}>{t("Cancel", "Отмена")}</Button>
+                <Button type="submit" variant="destructive" disabled={busy()}>{t("Delete", "Удалить")}</Button>
+              </div>
+            </form>
+          </Show>
         </Show>
         <Show when={notice()}><div role="alert">{notice()}</div></Show>
       </DialogContent>

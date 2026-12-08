@@ -59,9 +59,33 @@ try {
   await post.waitFor();
   await post.hover();
   await post.getByRole("button", { name: "Message actions" }).click();
-  admin.once("dialog", dialog => dialog.accept());
-  await admin.getByRole("button", { name: "Delete message" }).click();
-  await guest.locator("article").filter({ hasText: text }).waitFor({ state: "hidden" });
+  const actions = admin.getByRole("dialog", { name: "Message actions" });
+  const deleteMessage = actions.getByRole("button", { name: "Delete message", exact: true });
+  const confirmation = actions.getByRole("form", { name: "Delete this message?" });
+  const cancel = confirmation.getByRole("button", { name: "Cancel", exact: true });
+  const deleteRequests = [];
+  admin.on("request", request => {
+    if (request.method() === "DELETE") deleteRequests.push(request.url());
+  });
+  await deleteMessage.click();
+  await confirmation.waitFor();
+  assert.equal(await cancel.evaluate(button => button === document.activeElement), true);
+  await cancel.click();
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await deleteMessage.evaluate(button => button === document.activeElement), true);
+  assert.equal(await received.isVisible(), true);
+  await deleteMessage.click();
+  await confirmation.waitFor();
+  await actions.getByRole("button", { name: "Close", exact: true }).click();
+  await actions.waitFor({ state: "hidden" });
+  await post.hover();
+  await post.getByRole("button", { name: "Message actions" }).click();
+  await deleteMessage.waitFor();
+  await confirmation.waitFor({ state: "hidden" });
+  assert.deepEqual(deleteRequests, []);
+  await deleteMessage.click();
+  await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
+  await received.waitFor({ state: "hidden" });
 
   await admin.getByRole("button", { name: "Search messages" }).click();
   await admin.getByRole("button", { name: "Settings", exact: true }).click();
