@@ -8,33 +8,54 @@ use std::{
 };
 
 use crate::{
-    api::{Api, Attachment, Message, Messages, Result, Rooms},
+    api::{Api, Attachment, Creator, Message, Messages, Result, Rooms},
     cable::{Cable, Notifications},
 };
 
 pub enum Command {
-    SignIn { email: String, password: String },
+    SignIn { server: String, email: String, password: String },
     SignOut,
-    Rooms,
-    SelectRoom(Option<u64>),
+    Refresh { room: Option<u64>, revision: u64 },
+    SelectRoom { room: Option<u64>, revision: u64 },
     Messages { room: u64, before: Option<u64> },
     Send { room: u64, id: String, body: String, file: Option<PathBuf> },
     Download { attachment: Attachment, target: PathBuf },
     JoinVoice(u64),
+    CheckUpdates,
+    DownloadUpdate { package: crate::update::UpdatePackage, target: PathBuf },
+    Avatar { generation: u64, url: String },
 }
 
 pub enum Update {
-    SignedIn(Result<Rooms>),
+    SignedIn { email: String, result: Result<(String, Creator, Rooms)> },
     SignedOut(Result<()>),
-    Rooms(Result<Rooms>),
+    Refreshed { revision: u64, rooms: Result<Rooms> },
+    RoomPage { room: u64, revision: u64, result: Result<Messages> },
+    RoomMembers { room: u64, revision: u64, result: Result<Vec<Creator>> },
     Messages { room: u64, older: bool, result: Result<Messages> },
     Sent { room: u64, result: Result<Message> },
     Downloaded(Result<()>),
     CallStarted(Result<crate::voice::Call>),
+    Updates(Result<Option<crate::update::UpdatePackage>>),
+    InstallerSaved(Result<()>),
+    Avatar { generation: u64, url: String, bitmap: Option<cpui::Bitmap> },
 }
 
 fn signed_in(api: &Option<Api>) -> Result<&Api> {
     api.as_ref().ok_or_else(|| "Sign-in required".to_owned())
+}
+
+fn publish(outbox: &Sender<Update>, notifications: &Notifications, update: Update) {
+    if outbox.send(update).is_ok() {
+        notifications.wake();
+    }
+}
+
+fn refresh_room(api: &Option<Api>, outbox: &Sender<Update>, notifications: &Notifications, room: u64, revision: u64) {
+    let result = signed_in(api).and_then(|client| client.messages(room, None));
+    publish(outbox, notifications, Update::RoomPage { room, revision, result });
+    let result = signed_in(api).and_then(|client| client.members(room));
+    publish(outbox, notifications, Update::RoomMembers { room, revision, result });
 }
 
 pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Update>) {
@@ -45,27 +66,42 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
         let mut cable: Option<Cable> = None;
         while let Ok(command) = inbox.recv() {
             let update = match command {
-                Command::SignIn { email, password } => {
-                    let result = Api::new().and_then(|client| {
-                        client.sign_in(&email, &password)?;
+                Command::SignIn { server, email, password } => {
+                    let result = Api::new(&server).and_then(|client| {
+                        let account = client.sign_in(&email, &password)?;
                         let rooms = client.rooms()?;
                         cable = client.session_cookie().map(|cookie| Cable::start(client.origin(), cookie, notifications.clone()));
+                        let origin = client.origin().to_owned();
                         api = Some(client);
-                        Ok(rooms)
+                        Ok((origin, account, rooms))
                     });
-                    Update::SignedIn(result)
+                    Update::SignedIn { email, result }
                 }
                 Command::SignOut => {
                     drop(cable.take());
                     Update::SignedOut(api.take().map_or(Ok(()), |client| client.sign_out()))
                 }
-                Command::SelectRoom(room) => {
-                    if let Some(cable) = &cable {
+                Command::SelectRoom { room, revision } | Command::Refresh { room, revision } => {
+                    let periodic = matches!(command, Command::Refresh { .. });
+                    if !periodic && let Some(cable) = &cable {
                         cable.select_room(room.unwrap_or(0));
+                    }
+                    if periodic || room.is_some() {
+                        let client = api.clone();
+                        let outbox = outbox.clone();
+                        let notifications = notifications.clone();
+                        thread::spawn(move || {
+                            if let Some(room) = room {
+                                refresh_room(&client, &outbox, &notifications, room, revision);
+                            }
+                            if periodic {
+                                let rooms = signed_in(&client).and_then(Api::rooms);
+                                publish(&outbox, &notifications, Update::Refreshed { revision, rooms });
+                            }
+                        });
                     }
                     continue;
                 }
-                Command::Rooms => Update::Rooms(signed_in(&api).and_then(Api::rooms)),
                 Command::Messages { room, before } => Update::Messages {
                     room,
                     older: before.is_some(),
@@ -80,6 +116,35 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
                 Command::JoinVoice(room) => Update::CallStarted(
                     signed_in(&api).map(|client| crate::voice::Call::start(client.clone(), room, notifications.clone())),
                 ),
+                Command::Avatar { generation, url } => {
+                    let client = api.clone();
+                    let outbox = outbox.clone();
+                    let notifications = notifications.clone();
+                    thread::spawn(move || {
+                        let bitmap = signed_in(&client).and_then(|client| client.avatar(&url)).ok();
+                        if outbox.send(Update::Avatar { generation, url, bitmap }).is_ok() {
+                            notifications.wake();
+                        }
+                    });
+                    continue;
+                }
+                Command::CheckUpdates | Command::DownloadUpdate { .. } => {
+                    let outbox = outbox.clone();
+                    let notifications = notifications.clone();
+                    thread::spawn(move || {
+                        let update = match command {
+                            Command::CheckUpdates => Update::Updates(crate::update::check()),
+                            Command::DownloadUpdate { package, target } => {
+                                Update::InstallerSaved(crate::update::download(&package, &target))
+                            }
+                            _ => unreachable!(),
+                        };
+                        if outbox.send(update).is_ok() {
+                            notifications.wake();
+                        }
+                    });
+                    continue;
+                }
             };
             if outbox.send(update).is_err() {
                 break;

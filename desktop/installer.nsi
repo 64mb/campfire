@@ -3,6 +3,8 @@ Name "Campfire"
 OutFile "dist\Campfire-${VERSION}-windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Campfire"
 RequestExecutionLevel user
+Icon "assets\Campfire.ico"
+UninstallIcon "assets\Campfire.ico"
 
 Page directory
 Page instfiles
@@ -15,6 +17,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Campfire.lnk" "$INSTDIR\campfire-desktop.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Campfire" "DisplayName" "Campfire"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Campfire" "DisplayIcon" "$INSTDIR\campfire-desktop.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Campfire" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Campfire" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

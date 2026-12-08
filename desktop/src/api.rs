@@ -8,14 +8,14 @@ use reqwest::{
 use serde::Deserialize;
 use serde_json::json;
 
-pub const ORIGIN: &str = "https://campfire.64mb.ru";
-
 pub type Result<T> = std::result::Result<T, String>;
+pub const UNAUTHORIZED: &str = "Sign-in required. Check your credentials or sign in again.";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Room {
     pub id: u64,
     pub name: String,
+    pub kind: String,
     pub involvement: Option<String>,
 }
 
@@ -34,9 +34,25 @@ pub struct Message {
     pub attachment: Option<Attachment>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Creator {
     pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Session {
+    user: Creator,
+}
+
+#[derive(Debug, Deserialize)]
+struct RoomInfo {
+    room: Members,
+}
+
+#[derive(Debug, Deserialize)]
+struct Members {
+    members: Vec<Creator>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,8 +95,9 @@ pub struct VoicePeer {
 }
 
 impl Api {
-    pub fn new() -> Result<Self> {
-        Self::at(ORIGIN, true)
+    pub fn new(server: &str) -> Result<Self> {
+        let origin = server_origin(server)?;
+        Self::at(&origin, true)
     }
 
     #[cfg(test)]
@@ -122,9 +139,11 @@ impl Api {
             .header("Sec-Fetch-Site", "same-origin")
     }
 
-    pub fn sign_in(&self, email: &str, password: &str) -> Result<()> {
-        checked(self.request(reqwest::Method::POST, "/api/v1/session").json(&json!({"email_address": email, "password": password})))
-            .map(|_| ())
+    pub fn sign_in(&self, email: &str, password: &str) -> Result<Creator> {
+        decode::<Session>(
+            self.request(reqwest::Method::POST, "/api/v1/session").json(&json!({"email_address": email, "password": password})),
+        )
+        .map(|session| session.user)
     }
 
     pub fn sign_out(&self) -> Result<()> {
@@ -133,6 +152,32 @@ impl Api {
 
     pub fn rooms(&self) -> Result<Rooms> {
         decode(self.request(reqwest::Method::GET, "/api/v1/rooms"))
+    }
+
+    pub fn members(&self, room: u64) -> Result<Vec<Creator>> {
+        decode::<RoomInfo>(
+            self.request(reqwest::Method::GET, &format!("/api/v1/rooms/{room}?background=1")).timeout(Duration::from_secs(8)),
+        )
+        .map(|result| result.room.members)
+    }
+
+    pub fn avatar(&self, value: &str) -> Result<cpui::Bitmap> {
+        use std::io::{Cursor, Read};
+        let url = safe_url(value, &self.origin)?;
+        let response = checked(self.client.get(url).timeout(Duration::from_secs(7)))?;
+        let mut bytes = Vec::new();
+        response.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "Could not read the avatar")?;
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("Avatar is too large".into());
+        }
+        let mut decoder = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "Invalid avatar image")?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(512);
+        limits.max_image_height = Some(512);
+        limits.max_alloc = Some(8 * 1024 * 1024);
+        decoder.limits(limits);
+        let decoded = decoder.decode().map_err(|_| "Unsupported avatar image")?.thumbnail(72, 72).into_rgba8();
+        cpui::Bitmap::from_rgba(decoded.width(), decoded.height(), decoded.into_raw()).ok_or_else(|| "Invalid avatar pixels".into())
     }
 
     pub fn messages(&self, room: u64, before: Option<u64>) -> Result<Messages> {
@@ -201,6 +246,21 @@ impl Api {
     }
 }
 
+fn server_origin(value: &str) -> Result<String> {
+    let url = Url::parse(value.trim()).map_err(|_| "Enter an HTTPS server URL, such as https://chat.example.com")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Enter an HTTPS server origin without a path, query, or credentials".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
 fn safe_url(value: &str, origin: &str) -> Result<Url> {
     let url = Url::parse(value).map_err(|_| "Invalid attachment URL")?;
     if url.origin().ascii_serialization() != origin || !url.username().is_empty() || url.password().is_some() {
@@ -226,7 +286,7 @@ fn decode<T: serde::de::DeserializeOwned>(request: RequestBuilder) -> Result<T> 
 fn check_status(status: StatusCode) -> Result<()> {
     match status {
         status if status.is_success() => Ok(()),
-        StatusCode::UNAUTHORIZED => Err("Sign-in required. Check your credentials or sign in again.".into()),
+        StatusCode::UNAUTHORIZED => Err(UNAUTHORIZED.into()),
         StatusCode::TOO_MANY_REQUESTS => Err("Too many attempts. Try again later.".into()),
         status => Err(format!("Campfire returned HTTP {}", status.as_u16())),
     }
@@ -249,6 +309,23 @@ pub fn fixture() -> (u64, [Api; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ORIGIN: &str = "https://campfire.64mb.ru";
+
+    #[test]
+    fn server_must_be_an_https_origin() {
+        assert_eq!(server_origin(" https://CHAT.example.test:8443/ ").unwrap(), "https://chat.example.test:8443");
+        for url in [
+            "chat.example.test",
+            "http://chat.example.test",
+            "https://a@chat.example.test",
+            "https://chat.example.test/room",
+            "https://chat.example.test/?a",
+            "https://chat.example.test/#a",
+        ] {
+            assert!(server_origin(url).is_err(), "accepted {url}");
+        }
+    }
 
     #[test]
     fn attachments_must_use_the_server_origin() {

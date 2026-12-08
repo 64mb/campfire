@@ -2,6 +2,8 @@
 
 mod api;
 mod cable;
+mod preferences;
+mod update;
 mod voice;
 mod worker;
 
@@ -14,27 +16,64 @@ use std::{
     time::{Duration, Instant},
 };
 
-use api::{Attachment, Message, Room, Rooms};
+use api::{Attachment, Creator, Message, Messages, Room, Rooms};
 use cable::Notifications;
-use cpui::{App, FileDialog, Options, Ui};
+use cpui::{App, Appearance, Bitmap, Color, FileDialog, IconName, Options, Theme, Ui};
 use uuid::Uuid;
 use worker::{Command, Update};
 
 type Draft = (String, Option<PathBuf>);
 
+const LOADER_DELAY: Duration = Duration::from_millis(180);
+const LOADER_MINIMUM: Duration = Duration::from_millis(220);
+
+#[derive(Default)]
+struct RoomHistory {
+    latest: Vec<Message>,
+    older: Vec<Message>,
+    before: Option<u64>,
+    members: Vec<Creator>,
+}
+
+#[derive(Default)]
+struct DesktopUpdates {
+    automatic: bool,
+    started: bool,
+    busy: bool,
+    manual: bool,
+    available: Option<update::UpdatePackage>,
+    notice: Option<String>,
+}
+
 struct Desktop {
     commands: Sender<Command>,
     updates: Receiver<Update>,
     notifications: Arc<Notifications>,
+    server: String,
     email: String,
+    account_email: String,
+    account: Option<Creator>,
+    avatars: std::collections::HashMap<String, Option<Bitmap>>,
+    avatar_jobs: usize,
+    generation: u64,
     password: String,
     signed_in: bool,
     busy: bool,
     refreshing: bool,
+    selecting_room: bool,
+    revision: u64,
+    show_rooms: bool,
     error: Option<String>,
+    room_error: Option<String>,
     rooms: Vec<Room>,
     room: Option<u64>,
+    room_cache: std::collections::HashMap<u64, RoomHistory>,
+    members: Vec<Creator>,
+    room_loading_since: Option<Instant>,
+    spinner_since: Option<Instant>,
+    delayed_page: Option<Messages>,
     latest: Vec<Message>,
+    pending_latest: Option<Messages>,
     older: Vec<Message>,
     before: Option<u64>,
     next_poll: Instant,
@@ -44,25 +83,43 @@ struct Desktop {
     retry: Option<(u64, String, Option<PathBuf>, Uuid)>,
     download: Option<Attachment>,
     call: Option<voice::Call>,
+    desktop_updates: DesktopUpdates,
 }
 
 impl Desktop {
     fn new() -> Self {
         let notifications = Arc::new(Notifications::default());
         let (commands, updates) = worker::start(notifications.clone());
+        let saved = preferences::Preferences::load();
         Self {
             commands,
             updates,
             notifications,
-            email: String::new(),
+            server: saved.server,
+            email: saved.email,
+            account_email: String::new(),
+            account: None,
+            avatars: Default::default(),
+            avatar_jobs: 0,
+            generation: 0,
             password: String::new(),
             signed_in: false,
             busy: false,
             refreshing: false,
+            selecting_room: false,
+            revision: 0,
+            show_rooms: true,
             error: None,
+            room_error: None,
             rooms: Vec::new(),
             room: None,
+            room_cache: Default::default(),
+            members: Vec::new(),
+            room_loading_since: None,
+            spinner_since: None,
+            delayed_page: None,
             latest: Vec::new(),
+            pending_latest: None,
             older: Vec::new(),
             before: None,
             next_poll: Instant::now(),
@@ -72,6 +129,7 @@ impl Desktop {
             retry: None,
             download: None,
             call: None,
+            desktop_updates: DesktopUpdates { automatic: saved.auto_updates, ..DesktopUpdates::default() },
         }
     }
 
@@ -85,28 +143,106 @@ impl Desktop {
 
     fn run(&mut self, command: Command) {
         self.error = None;
+        if self.selecting_room || self.delayed_page.is_some() {
+            self.next_poll = Instant::now();
+        }
+        self.advance_revision();
+        self.pending_latest = None;
         self.busy = self.enqueue(command);
+    }
+
+    fn advance_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.selecting_room = false;
+        self.delayed_page = None;
+    }
+
+    fn accepts_room_update(&self, room: u64, revision: u64) -> bool {
+        self.signed_in && self.room == Some(room) && self.revision == revision
     }
 
     fn open_room(&mut self, room: Option<u64>) {
         if self.room == room {
             return;
         }
+        let cached = room.and_then(|id| self.room_cache.remove(&id));
         if let Some(previous) = self.room {
             let draft = (std::mem::take(&mut self.draft), self.file.take());
             if !draft.0.is_empty() || draft.1.is_some() {
                 self.drafts.insert(previous, draft);
             }
+            if self.room_loading_since.is_none() && self.room_error.is_none() {
+                if self.room_cache.len() >= 16 {
+                    self.room_cache.clear();
+                }
+                self.room_cache.insert(
+                    previous,
+                    RoomHistory {
+                        latest: std::mem::take(&mut self.latest),
+                        older: std::mem::take(&mut self.older),
+                        before: self.before,
+                        members: std::mem::take(&mut self.members),
+                    },
+                );
+            }
         }
         self.room = room;
-        self.enqueue(Command::SelectRoom(room));
-        self.latest.clear();
-        self.older.clear();
-        self.before = None;
+        self.advance_revision();
+        self.selecting_room = self.enqueue(Command::SelectRoom { room, revision: self.revision }) && room.is_some();
+        self.room_error = None;
+        self.room_loading_since = (room.is_some() && cached.is_none()).then(Instant::now);
+        self.spinner_since = None;
+        let history = cached.unwrap_or_default();
+        self.latest = history.latest;
+        self.older = history.older;
+        self.before = history.before;
+        self.members = history.members;
+        self.pending_latest = None;
         self.retry = None;
+        self.next_poll = Instant::now() + Duration::from_secs(30);
         (self.draft, self.file) = room.and_then(|id| self.drafts.remove(&id)).unwrap_or_default();
-        if let Some(room) = room {
-            self.run(Command::Messages { room, before: None });
+    }
+
+    fn expire_session(&mut self) {
+        self.signed_in = false;
+        self.call = None;
+        self.open_room(None);
+        self.room_cache.clear();
+        self.drafts.clear();
+        self.run(Command::SignOut);
+    }
+
+    fn finish_room_page(&mut self, page: Messages) {
+        self.room_error = None;
+        self.room_loading_since = None;
+        self.spinner_since = None;
+        self.delayed_page = None;
+        self.apply_page(page, false);
+    }
+
+    fn queue_avatars(&mut self) {
+        if self.avatar_jobs >= 2 {
+            return;
+        }
+        if self.avatars.len() >= 160 {
+            self.avatars.clear();
+        }
+        let urls = self
+            .account
+            .iter()
+            .chain(self.members.iter().take(24))
+            .chain(self.latest.iter().rev().take(30).map(|message| &message.creator))
+            .filter_map(|person| person.avatar_url.as_deref())
+            .filter(|url| !url.is_empty() && !self.avatars.contains_key(*url))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for url in urls {
+            if self.avatar_jobs >= 2 {
+                break;
+            }
+            if self.avatars.insert(url.clone(), None).is_none() && self.enqueue(Command::Avatar { generation: self.generation, url }) {
+                self.avatar_jobs += 1;
+            }
         }
     }
 
@@ -126,14 +262,57 @@ impl Desktop {
         }
     }
 
+    fn apply_page(&mut self, page: Messages, older: bool) {
+        if older {
+            self.before = page.before;
+            let mut messages = page.messages;
+            messages.append(&mut self.older);
+            self.older = messages;
+            return;
+        }
+        if self.older.is_empty() || page.messages.is_empty() || page.before.is_none() {
+            self.older.clear();
+            self.before = page.before;
+        } else {
+            let first = page.messages[0].id;
+            if let Some(index) = self.older.iter().position(|message| message.id == first) {
+                self.older.truncate(index);
+                if self.older.is_empty() {
+                    self.before = page.before;
+                }
+            } else if let Some(prefix) = self.latest.iter().position(|message| message.id == first) {
+                self.older.extend(self.latest.drain(..prefix));
+            } else {
+                self.pending_latest = Some(page);
+                return;
+            }
+        }
+        self.pending_latest = None;
+        self.latest = page.messages;
+    }
+
     fn receive(&mut self) {
         while let Ok(update) = self.updates.try_recv() {
             match update {
-                Update::SignedIn(result) => {
+                Update::SignedIn { email, result } => {
                     self.busy = false;
                     match result {
-                        Ok(rooms) => {
+                        Ok((server, account, rooms)) => {
                             self.signed_in = true;
+                            self.account = Some(account);
+                            self.server.clone_from(&server);
+                            self.email.clone_from(&email);
+                            self.account_email = email.clone();
+                            if let Err(error) = (preferences::Preferences {
+                                server,
+                                email,
+                                auto_updates: self.desktop_updates.automatic,
+                                dark: preferences::Preferences::load().dark,
+                            })
+                            .save()
+                            {
+                                eprintln!("could not save Campfire preferences: {error}");
+                            }
                             self.update_rooms(rooms);
                         }
                         Err(error) => self.error = Some(error),
@@ -142,15 +321,57 @@ impl Desktop {
                 Update::SignedOut(result) => {
                     self.busy = false;
                     self.signed_in = false;
+                    self.account_email.clear();
+                    self.email.clear();
+                    let mut saved = preferences::Preferences::load();
+                    saved.email.clear();
+                    let cleanup = saved.save().err().map(|error| format!("Could not clear the remembered email: {error}"));
                     self.rooms.clear();
                     self.open_room(None);
                     self.drafts.clear();
-                    self.error = result.err();
+                    self.room_cache.clear();
+                    self.account = None;
+                    self.avatars.clear();
+                    self.avatar_jobs = 0;
+                    self.generation = self.generation.wrapping_add(1);
+                    self.error = cleanup.or_else(|| result.err());
                 }
-                Update::Rooms(result) => {
+                Update::Refreshed { revision, rooms } => {
                     self.refreshing = false;
-                    if let Ok(rooms) = result {
-                        self.update_rooms(rooms);
+                    if revision != self.revision || !self.signed_in {
+                        self.next_poll = Instant::now();
+                        continue;
+                    }
+                    match rooms {
+                        Ok(rooms) => self.update_rooms(rooms),
+                        Err(error) if error == api::UNAUTHORIZED => self.expire_session(),
+                        Err(_) => {}
+                    }
+                }
+                Update::RoomPage { room, revision, result } => {
+                    if !self.accepts_room_update(room, revision) {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) if self.spinner_since.is_some_and(|shown| shown.elapsed() < LOADER_MINIMUM) => {
+                            self.delayed_page = Some(page);
+                        }
+                        Ok(page) => self.finish_room_page(page),
+                        Err(error) if error == api::UNAUTHORIZED => self.expire_session(),
+                        Err(error) if self.room_loading_since.is_some() && self.delayed_page.is_none() => {
+                            self.room_loading_since = None;
+                            self.spinner_since = None;
+                            self.room_error = Some(error);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                Update::RoomMembers { room, revision, result } => {
+                    if self.accepts_room_update(room, revision) {
+                        self.selecting_room = false;
+                        if let Ok(members) = result {
+                            self.members = members;
+                        }
                     }
                 }
                 Update::Messages { room, older, result } => {
@@ -159,25 +380,7 @@ impl Desktop {
                     }
                     self.busy = false;
                     match result {
-                        Ok(page) if older => {
-                            self.before = page.before;
-                            let mut messages = page.messages;
-                            messages.append(&mut self.older);
-                            self.older = messages;
-                        }
-                        Ok(page) => {
-                            if self.older.is_empty() {
-                                self.before = page.before;
-                            } else if let Some(prefix) =
-                                page.messages.first().and_then(|first| self.latest.iter().position(|old| old.id == first.id))
-                            {
-                                self.older.extend(self.latest.drain(..prefix));
-                            } else {
-                                self.older.clear();
-                                self.before = page.before;
-                            }
-                            self.latest = page.messages;
-                        }
+                        Ok(page) => self.apply_page(page, older),
                         Err(error) => self.error = Some(error),
                     }
                 }
@@ -207,6 +410,33 @@ impl Desktop {
                         Err(error) => self.error = Some(error),
                     }
                 }
+                Update::Updates(result) => {
+                    self.desktop_updates.busy = false;
+                    match result {
+                        Ok(available) => {
+                            self.desktop_updates.available = available;
+                            if self.desktop_updates.manual && self.desktop_updates.available.is_none() {
+                                self.desktop_updates.notice = Some("No newer installer is available for this platform".into());
+                            }
+                        }
+                        Err(error) if self.desktop_updates.manual => self.desktop_updates.notice = Some(error),
+                        Err(_) => {}
+                    }
+                }
+                Update::Avatar { generation, url, bitmap } => {
+                    if generation == self.generation {
+                        self.avatar_jobs = self.avatar_jobs.saturating_sub(1);
+                        self.avatars.insert(url, bitmap);
+                    }
+                }
+                Update::InstallerSaved(result) => {
+                    self.desktop_updates.busy = false;
+                    if result.is_err() {
+                        self.desktop_updates.available = None;
+                    }
+                    self.desktop_updates.notice =
+                        Some(result.err().unwrap_or_else(|| "Installer verified and saved. Close Campfire before installing.".into()));
+                }
             }
         }
     }
@@ -225,44 +455,102 @@ impl Desktop {
     }
 
     fn sign_in(&mut self, ui: &mut Ui<'_>) {
-        ui.column().fill().gap(12).p(24).children(|ui| {
-            ui.heading("Sign in to Campfire");
-            ui.text("campfire.64mb.ru").muted();
-            ui.text_input(&mut self.email).placeholder("Email");
-            let enter = ui.text_input(&mut self.password).placeholder("Password").password().submitted();
-            let ready = !self.busy && !self.email.trim().is_empty() && !self.password.is_empty();
-            let clicked = ui.button("Sign in").primary().disabled(!ready).clicked();
+        let (_, height) = ui.window_size();
+        ui.scroll().fill().bg_muted().children(|ui| {
+            ui.column().w_fill().min_h(height).items_center().justify_center().p(24).children(|ui| {
+                ui.column().w_fill().max_w(420).gap(8).p(24).rounded_lg().bordered().bg_surface().children(|ui| self.sign_in_form(ui));
+            });
+        });
+    }
+
+    fn sign_in_form(&mut self, ui: &mut Ui<'_>) {
+        ui.column().w_fill().gap(8).children(|ui| {
+            ui.row().gap(8).children(|ui| {
+                brand_mark(ui);
+                ui.heading("Sign in to Campfire");
+                ui.spacer();
+                theme_button(ui);
+            });
+            ui.text("Server URL");
+            ui.text_input(&mut self.server).icon(IconName::Globe).placeholder("https://chat.example.com");
+            ui.text("Email");
+            ui.text_input(&mut self.email).icon(IconName::Mail).placeholder("you@example.com");
+            ui.text("Password");
+            let enter = ui.text_input(&mut self.password).icon(IconName::Lock).placeholder("Password").password().revealable().submitted();
+            let ready = !self.busy && !self.server.trim().is_empty() && !self.email.trim().is_empty() && !self.password.is_empty();
+            let clicked = ui.button("Sign in").icon(IconName::LogIn).primary().w_fill().loading(self.busy).disabled(!ready).clicked();
             if ready && (clicked || enter) {
                 let password = std::mem::take(&mut self.password);
-                self.run(Command::SignIn { email: self.email.trim().to_owned(), password });
+                self.run(Command::SignIn { server: self.server.trim().to_owned(), email: self.email.trim().to_owned(), password });
             }
             if let Some(error) = &self.error {
                 ui.text(error);
             }
+            self.update_controls(ui);
         });
     }
 
     fn chat(&mut self, ui: &mut Ui<'_>) {
-        let mut open = None;
+        let mut navigation = self.room;
         let mut save = None;
-        ui.row().fill().gap(14).p(16).children(|ui| {
-            ui.column().w(180).h_fill().gap(8).children(|ui| {
-                ui.heading("Campfire");
-                ui.scroll().fill().gap(4).children(|ui| {
-                    for room in &self.rooms {
-                        let button = ui.button(&room.name).w_fill().disabled(self.busy || self.refreshing);
-                        if (if self.room == Some(room.id) { button.primary() } else { button }).clicked() {
-                            open = Some(room.id);
+        let compact = ui.available_width() < 740.0;
+        ui.row().fill().children(|ui| {
+            if !compact || self.show_rooms {
+                ui.column().w(if compact { 160 } else { 228 }).h_fill().p(12).gap(8).bg_muted().children(|ui| {
+                    ui.row().gap(8).items_center().p(8).children(|ui| {
+                        brand_mark(ui);
+                        ui.heading("Campfire");
+                    });
+                    ui.separator();
+                    ui.scroll().fill().gap(2).children(|ui| {
+                        for (title, direct) in [("Channels", false), ("Direct messages", true)] {
+                            let mut rooms = self.rooms.iter().filter(|room| (room.kind == "direct") == direct).peekable();
+                            if rooms.peek().is_none() {
+                                continue;
+                            }
+                            ui.sidebar_label(title);
+                            for room in rooms {
+                                ui.sidebar_item(&mut navigation, Some(room.id), &room.name).icon(room_icon(room)).disabled(self.busy);
+                                if !direct && self.room == Some(room.id) {
+                                    for member in &self.members {
+                                        ui.row().w_fill().px(24).gap(8).items_center().children(|ui| {
+                                            person_avatar(ui, member, &self.avatars, 16.0);
+                                            ui.text(&member.name).muted().text_sm().truncate();
+                                        });
+                                    }
+                                }
+                            }
                         }
+                    });
+                    ui.separator();
+                    ui.row().w_fill().px(8).gap(8).items_center().children(|ui| {
+                        let size = ui.theme().font_size + 2.0;
+                        if let Some(person) = &self.account {
+                            person_avatar(ui, person, &self.avatars, size);
+                        } else {
+                            ui.avatar(&self.account_email).size(size);
+                        }
+                        ui.text(&self.account_email).truncate();
+                    });
+                    ui.separator();
+                    let mut sign_out = false;
+                    if ui.sidebar_item(&mut sign_out, true, "Sign out").icon(IconName::LogOut).disabled(self.busy).changed() {
+                        self.call = None;
+                        self.run(Command::SignOut);
                     }
+                    self.update_controls(ui);
                 });
-                if ui.button("Sign out").disabled(self.busy || self.refreshing).clicked() {
-                    self.call = None;
-                    self.run(Command::SignOut);
+            }
+            ui.column().fill().p(16).gap(10).children(|ui| {
+                if compact
+                    && ui.button(if self.show_rooms { "Hide rooms" } else { "Show rooms" }).icon(IconName::Hash).ghost().small().clicked()
+                {
+                    self.show_rooms = !self.show_rooms;
                 }
-            });
-            ui.column().fill().gap(8).children(|ui| {
                 if let Some(error) = &self.error {
+                    ui.text(error);
+                }
+                if let Some(error) = &self.room_error {
                     ui.text(error);
                 }
                 let Some(room) = self.room else {
@@ -270,24 +558,61 @@ impl Desktop {
                     return;
                 };
                 if let Some(info) = self.rooms.iter().find(|item| item.id == room) {
-                    ui.heading(&info.name);
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.icon(room_icon(info));
+                        ui.heading(&info.name).truncate();
+                        ui.spacer();
+                        theme_button(ui);
+                    });
                 }
-                let locked = self.busy || self.refreshing;
+                let locked = self.busy;
                 self.voice_controls(ui, room, locked);
+                ui.separator();
+                if self.pending_latest.is_some()
+                    && ui.button("Jump to latest").icon(IconName::ArrowDown).disabled(locked || self.refreshing).clicked()
+                    && let Some(page) = self.pending_latest.take()
+                {
+                    self.older.clear();
+                    self.apply_page(page, false);
+                }
                 let mut load_older = false;
+                if let Some(started) = self.room_loading_since {
+                    if started.elapsed() >= LOADER_DELAY {
+                        self.spinner_since.get_or_insert_with(Instant::now);
+                        ui.row().w_fill().justify_center().items_center().gap(8).p(8).children(|ui| {
+                            ui.spinner();
+                            ui.text("Loading messages…").muted();
+                        });
+                    } else {
+                        ui.request_repaint_after(LOADER_DELAY.saturating_sub(started.elapsed()));
+                    }
+                }
                 ui.scroll().fill().gap(8).stick_to_end().children(|ui| {
-                    if self.before.is_some() && ui.button("Load older messages").disabled(locked).clicked() {
+                    if self.before.is_some()
+                        && ui.button("Load older messages").icon(IconName::ChevronUp).disabled(locked || self.refreshing).clicked()
+                    {
                         load_older = true;
                     }
                     for message in self.older.iter().chain(&self.latest) {
-                        ui.text(if message.edited { format!("{} · edited", message.creator.name) } else { message.creator.name.clone() })
-                            .muted();
-                        ui.text(&message.body.plain_text);
-                        if let Some(file) = &message.attachment
-                            && ui.button(&file.filename).disabled(locked).clicked()
-                        {
-                            save = Some(file.clone());
-                        }
+                        ui.row().w_fill().p(4).gap(10).children(|ui| {
+                            person_avatar(ui, &message.creator, &self.avatars, 28.0);
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                ui.row().gap(6).items_center().children(|ui| {
+                                    ui.text(&message.creator.name).font_bold();
+                                    if message.edited {
+                                        ui.text("edited").muted().text_sm();
+                                    }
+                                });
+                                if !message.body.plain_text.is_empty() {
+                                    ui.text(&message.body.plain_text);
+                                }
+                                if let Some(file) = &message.attachment
+                                    && ui.button(&file.filename).icon(IconName::Download).outline().disabled(locked).clicked()
+                                {
+                                    save = Some(file.clone());
+                                }
+                            });
+                        });
                     }
                 });
                 if load_older {
@@ -296,13 +621,19 @@ impl Desktop {
                 let draft = ui.text_input(&mut self.draft).placeholder("Message").multiline(3);
                 drop(if self.busy { draft.read_only() } else { draft });
                 ui.row().gap(8).children(|ui| {
-                    if ui.button("Attach file").disabled(locked).clicked() {
+                    if ui.button("Attach file").icon(IconName::Paperclip).disabled(locked).clicked() {
                         ui.show_file_dialog("upload", FileDialog::open_file());
                     }
-                    if self.file.is_some() && ui.button("Remove attachment").disabled(locked).clicked() {
+                    if self.file.is_some() && ui.button("Remove attachment").icon(IconName::Trash).disabled(locked).clicked() {
                         self.file = None;
                     }
-                    if ui.button("Send").primary().disabled(locked || (self.draft.trim().is_empty() && self.file.is_none())).clicked() {
+                    if ui
+                        .button("Send")
+                        .icon(IconName::Send)
+                        .primary()
+                        .disabled(locked || (self.draft.trim().is_empty() && self.file.is_none()))
+                        .clicked()
+                    {
                         self.submit(room);
                     }
                 });
@@ -311,8 +642,8 @@ impl Desktop {
                 }
             });
         });
-        if let Some(room) = open {
-            self.open_room(Some(room));
+        if navigation != self.room && self.signed_in && !self.busy {
+            self.open_room(navigation);
         }
         if let Some(attachment) = save {
             let filename = attachment.filename.rsplit(['/', '\\']).next().unwrap_or("attachment");
@@ -331,6 +662,45 @@ impl Desktop {
 }
 
 impl Desktop {
+    fn check_updates(&mut self, manual: bool) {
+        self.desktop_updates.started = true;
+        self.desktop_updates.manual = manual;
+        self.desktop_updates.notice = None;
+        self.desktop_updates.busy = self.enqueue(Command::CheckUpdates);
+    }
+
+    fn update_controls(&mut self, ui: &mut Ui<'_>) {
+        if let Some(package) = &self.desktop_updates.available
+            && ui
+                .button(format!("Download {}", package.version))
+                .icon(IconName::Download)
+                .w_fill()
+                .ghost()
+                .small()
+                .disabled(self.desktop_updates.busy)
+                .clicked()
+        {
+            ui.show_file_dialog("desktop-update", FileDialog::save_file().file_name(&package.name));
+        }
+        if ui.button("Check for updates").icon(IconName::Refresh).w_fill().ghost().small().disabled(self.desktop_updates.busy).clicked() {
+            self.check_updates(true);
+        }
+        if ui.checkbox(&mut self.desktop_updates.automatic, "Check on startup").changed() {
+            let mut saved = preferences::Preferences::load();
+            let previous = saved.auto_updates;
+            saved.auto_updates = self.desktop_updates.automatic;
+            if let Err(error) = saved.save() {
+                self.desktop_updates.automatic = previous;
+                self.desktop_updates.notice = Some(format!("Could not save update preferences: {error}"));
+            } else if self.desktop_updates.automatic && !self.desktop_updates.busy {
+                self.check_updates(true);
+            }
+        }
+        if let Some(notice) = &self.desktop_updates.notice {
+            ui.text(notice).muted().text_sm();
+        }
+    }
+
     fn voice_controls(&mut self, ui: &mut Ui<'_>, room: u64, locked: bool) {
         ui.row().gap(8).children(|ui| {
             if let Some(call) = &self.call {
@@ -349,15 +719,16 @@ impl Desktop {
                 }
                 if ui
                     .button(if call.muted() { "Unmute" } else { "Mute" })
+                    .icon(if call.muted() { IconName::Mic } else { IconName::MicOff })
                     .disabled(call.leaving() || !matches!(status, voice::CallStatus::Connected))
                     .clicked()
                 {
                     call.toggle_mute();
                 }
-                if ui.button("Leave call").disabled(call.leaving()).clicked() {
+                if ui.button("Leave call").icon(IconName::LogOut).disabled(call.leaving()).clicked() {
                     call.leave();
                 }
-            } else if ui.button("Join voice").disabled(locked).clicked() {
+            } else if ui.button("Join voice").icon(IconName::Headphones).disabled(locked).clicked() {
                 self.run(Command::JoinVoice(room));
             }
         });
@@ -368,6 +739,27 @@ impl App for Desktop {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.notifications.waker.get_or_init(|| ui.waker());
         self.receive();
+        if self.delayed_page.is_some() {
+            let remaining = self.spinner_since.map_or(Duration::ZERO, |shown| LOADER_MINIMUM.saturating_sub(shown.elapsed()));
+            if remaining.is_zero() {
+                if let Some(page) = self.delayed_page.take() {
+                    self.finish_room_page(page);
+                }
+            } else {
+                ui.request_repaint_after(remaining);
+            }
+        }
+        if self.signed_in {
+            self.queue_avatars();
+        }
+        if self.desktop_updates.automatic && !self.desktop_updates.started {
+            self.check_updates(false);
+        }
+        if let Some([target]) = ui.file_dialog_result("desktop-update")
+            && let Some(package) = &self.desktop_updates.available
+        {
+            self.desktop_updates.busy = self.enqueue(Command::DownloadUpdate { package: package.clone(), target: target.clone() });
+        }
         if let Some(call) = &self.call
             && let voice::CallStatus::Ended(error) = call.status()
         {
@@ -378,22 +770,129 @@ impl App for Desktop {
         }
         if self.signed_in {
             self.chat(ui);
-            if !self.busy && !self.refreshing && (self.notifications.take_invalidation() || self.next_poll <= Instant::now()) {
+            if !self.busy
+                && !self.refreshing
+                && !self.selecting_room
+                && (self.notifications.take_invalidation() || self.next_poll <= Instant::now())
+            {
                 self.next_poll = Instant::now() + Duration::from_secs(30);
-                self.refreshing = self.enqueue(Command::Rooms);
-                if let Some(room) = self.room {
-                    self.busy = self.enqueue(Command::Messages { room, before: None });
-                }
+                self.refreshing = self.enqueue(Command::Refresh { room: self.room, revision: self.revision });
             }
         } else {
             self.sign_in(ui);
         }
-        if self.signed_in && !self.busy && !self.refreshing {
+        if self.signed_in && !self.busy && !self.refreshing && !self.selecting_room {
             ui.request_repaint_after(self.next_poll.saturating_duration_since(Instant::now()));
         }
     }
 }
 
+fn person_avatar(ui: &mut Ui<'_>, person: &Creator, avatars: &std::collections::HashMap<String, Option<Bitmap>>, size: f32) {
+    let avatar = ui.avatar(&person.name).size(size);
+    if let Some(bitmap) = person.avatar_url.as_ref().and_then(|url| avatars.get(url)).and_then(Option::as_ref) {
+        avatar.image(bitmap);
+    }
+}
+
+fn theme_button(ui: &mut Ui<'_>) {
+    let dark = ui.theme().is_dark();
+    let (label, icon) = if dark { ("Light theme", IconName::Sun) } else { ("Dark theme", IconName::Moon) };
+    if ui.button(label).icon(icon).ghost().small().clicked() {
+        ui.set_appearance(if dark { Appearance::Light } else { Appearance::Dark });
+        let mut saved = preferences::Preferences::load();
+        saved.dark = Some(!dark);
+        let _ = saved.save();
+    }
+}
+
+fn brand_mark(ui: &mut Ui<'_>) {
+    static LIGHT: std::sync::OnceLock<Bitmap> = std::sync::OnceLock::new();
+    static DARK: std::sync::OnceLock<Bitmap> = std::sync::OnceLock::new();
+    let (cache, bytes): (_, &[u8]) = if ui.theme().is_dark() {
+        (&DARK, include_bytes!("../assets/brand-dark.png"))
+    } else {
+        (&LIGHT, include_bytes!("../assets/brand-light.png"))
+    };
+    let image = cache.get_or_init(|| Bitmap::from_png(bytes).expect("valid Campfire brand artwork"));
+    ui.image(image).w(29).h(29);
+}
+
+fn room_icon(room: &Room) -> IconName {
+    match room.kind.as_str() {
+        "direct" => IconName::MessageSquare,
+        "closed" => IconName::Lock,
+        _ => IconName::Hash,
+    }
+}
+
 fn main() -> Result<(), cpui::Error> {
-    cpui::run(Options::new("Campfire").size(1024, 720).min_size(560, 420), Desktop::new())
+    // match the light and dark [--primary] colors in [web/src/style.css]
+    let light = Theme::light().with_accent(Color::hex(0x176b61));
+    let mut dark = Theme::dark().with_accent(Color::hex(0x82c9bf));
+    dark.accent_foreground = Color::hex(0x102a27);
+    let appearance = match preferences::Preferences::load().dark {
+        Some(true) => Appearance::Dark,
+        Some(false) => Appearance::Light,
+        None => Appearance::System,
+    };
+    cpui::run(Options::new("Campfire").size(1024, 720).min_size(560, 420).themes(light, dark).appearance(appearance), Desktop::new())
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    fn desktop() -> (Desktop, mpsc::Receiver<Command>, Sender<Update>) {
+        let mut desktop = Desktop::new();
+        let (commands, inbox) = mpsc::channel();
+        let (outbox, updates) = mpsc::channel();
+        desktop.commands = commands;
+        desktop.updates = updates;
+        desktop.signed_in = true;
+        (desktop, inbox, outbox)
+    }
+
+    #[test]
+    fn switching_away_and_back_rejects_the_first_selection() {
+        let (mut desktop, inbox, updates) = desktop();
+        desktop.refreshing = true;
+        desktop.open_room(Some(1));
+        let first = desktop.revision;
+        desktop.open_room(Some(2));
+        desktop.open_room(Some(1));
+        let current = desktop.revision;
+        assert!(matches!(inbox.try_iter().last(), Some(Command::SelectRoom { room: Some(1), revision }) if revision == current));
+        for (revision, before) in [(current, Some(10)), (first, Some(5))] {
+            updates.send(Update::RoomPage { room: 1, revision, result: Ok(Messages { messages: vec![], before }) }).unwrap();
+        }
+        desktop.receive();
+        assert_eq!(desktop.before, Some(10));
+        assert!(desktop.refreshing);
+        assert!(desktop.selecting_room);
+    }
+
+    #[test]
+    fn foreground_action_discards_delayed_page_and_retry_clears_room_error() {
+        let (mut desktop, _inbox, updates) = desktop();
+        desktop.open_room(Some(1));
+        desktop.spinner_since = Some(Instant::now());
+        desktop.delayed_page = Some(Messages { messages: vec![], before: Some(5) });
+        desktop.run(Command::JoinVoice(1));
+        assert!(desktop.delayed_page.is_none());
+        assert!(!desktop.selecting_room);
+        let revision = desktop.revision;
+        updates.send(Update::RoomPage { room: 1, revision, result: Err("initial load failed".into()) }).unwrap();
+        desktop.receive();
+        assert_eq!(desktop.room_error.as_deref(), Some("initial load failed"));
+        desktop.error = Some("unrelated error".into());
+        updates.send(Update::RoomPage { room: 1, revision, result: Ok(Messages { messages: vec![], before: None }) }).unwrap();
+        desktop.receive();
+        assert!(desktop.room_error.is_none());
+        desktop.open_room(Some(2));
+        desktop.room_error = Some("another initial load failed".into());
+        desktop.open_room(Some(3));
+        assert!(desktop.room_error.is_none());
+        assert_eq!(desktop.error.as_deref(), Some("unrelated error"));
+    }
 }

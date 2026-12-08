@@ -1,8 +1,10 @@
 # Campfire Desktop
 
-Native Rust and [CPUI](https://github.com/deeix-ai/cpui) client for `https://campfire.64mb.ru`. It uses the same JSON API as the Android app. The client has sign-in, rooms, recent messages and older pages, text messages, and attachment uploads and downloads. Action Cable refreshes the active timeline on updates, with a periodic refresh as a fallback.
+Native Rust and [CPUI](https://github.com/deeix-ai/cpui) client for Campfire. Enter your server's HTTPS origin on the sign-in screen. It uses the same JSON API as the Android app. The client has sign-in, rooms, recent messages and older pages, text messages, and attachment uploads and downloads. Action Cable refreshes the active timeline on updates, with a periodic refresh as a fallback.
 
-The desktop session stays in memory. Closing the app discards it. Passwords and cookies are not written to disk by the client.
+The app remembers the server address and email after a successful sign-in. The desktop session stays in memory: closing the app discards it. Passwords and cookies are not written to disk.
+
+The app checks official GitHub releases for desktop updates. Choose **Download** to save the matching installer and verify its SHA-256 digest. Close Campfire and install the verified package to finish the update; the app never silently runs an installer.
 
 Use **Join voice** in a voice-enabled room. The microphone opens only after the WebRTC connection is established. Mute and leave controls are available during the call. Voice currently uses direct IPv4 UDP, without a TURN relay or acoustic echo cancellation. Use headphones to avoid echo.
 
@@ -21,4 +23,4 @@ The **Desktop packages** workflow builds the app on all three platforms. Artifac
 | --- | --- | --- |
 | macOS arm64 | `.dmg` | `bash package-mac.sh` |
 | Debian amd64 and Arch x86_64 | `.deb`, `.pkg.tar.zst` | `bash package-linux.sh` (requires Docker) |
-| Windows x64 | `.exe` | `mkdir dist`, then `makensis /DVERSION=0.1.0 installer.nsi` |
+| Windows x64 | `.exe` | `mkdir dist`, then `makensis /DVERSION=0.1.1 installer.nsi` |

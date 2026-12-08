@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn upgrade_host_matches_the_original_origin_authority() {
-        let request = websocket_url(crate::api::ORIGIN).into_client_request().unwrap();
+        let request = websocket_url("https://campfire.64mb.ru").into_client_request().unwrap();
         assert_eq!(request.headers()["Host"], "campfire.64mb.ru");
         let request = websocket_url("http://127.0.0.1:3044").into_client_request().unwrap();
         assert_eq!(request.headers()["Host"], "127.0.0.1:3044");
