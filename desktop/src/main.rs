@@ -52,6 +52,9 @@ struct Desktop {
     server: String,
     email: String,
     account_email: String,
+    save_login_at: Option<Instant>,
+    login_fields_dirty: bool,
+    close_after_save_error: bool,
     account: Option<Creator>,
     avatars: std::collections::HashMap<String, Option<Bitmap>>,
     avatar_jobs: usize,
@@ -98,6 +101,9 @@ impl Desktop {
             server: saved.server,
             email: saved.email,
             account_email: String::new(),
+            save_login_at: None,
+            login_fields_dirty: false,
+            close_after_save_error: false,
             account: None,
             avatars: Default::default(),
             avatar_jobs: 0,
@@ -323,6 +329,8 @@ impl Desktop {
                     self.signed_in = false;
                     self.account_email.clear();
                     self.email.clear();
+                    self.save_login_at = None;
+                    self.login_fields_dirty = false;
                     let mut saved = preferences::Preferences::load();
                     saved.email.clear();
                     let cleanup = saved.save().err().map(|error| format!("Could not clear the remembered email: {error}"));
@@ -465,16 +473,22 @@ impl Desktop {
 
     fn sign_in_form(&mut self, ui: &mut Ui<'_>) {
         ui.column().w_fill().gap(8).children(|ui| {
-            ui.row().gap(8).children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
                 brand_mark(ui);
                 ui.heading("Sign in to Campfire");
                 ui.spacer();
                 theme_button(ui);
             });
             ui.text("Server URL");
-            ui.text_input(&mut self.server).icon(IconName::Globe).placeholder("https://chat.example.com");
+            let server_changed = ui.text_input(&mut self.server).icon(IconName::Globe).placeholder("https://chat.example.com").changed();
             ui.text("Email");
-            ui.text_input(&mut self.email).icon(IconName::Mail).placeholder("you@example.com");
+            let email_changed = ui.text_input(&mut self.email).icon(IconName::Mail).placeholder("you@example.com").changed();
+            if server_changed || email_changed {
+                self.login_fields_dirty = true;
+                self.close_after_save_error = false;
+                self.save_login_at = Some(Instant::now() + Duration::from_millis(300));
+                ui.request_repaint_after(Duration::from_millis(300));
+            }
             ui.text("Password");
             let enter = ui.text_input(&mut self.password).icon(IconName::Lock).placeholder("Password").password().revealable().submitted();
             let ready = !self.busy && !self.server.trim().is_empty() && !self.email.trim().is_empty() && !self.password.is_empty();
@@ -735,10 +749,57 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    fn persist_login_fields(&mut self) -> bool {
+        self.save_login_at = None;
+        if !self.login_fields_dirty {
+            return true;
+        }
+        let mut saved = preferences::Preferences::load();
+        if self.server.trim().is_empty() {
+            saved.server.clear();
+        } else if let Ok(origin) = api::server_origin(&self.server) {
+            saved.server = origin;
+        }
+        saved.email = self.email.trim().to_owned();
+        match saved.save() {
+            Ok(()) => {
+                self.login_fields_dirty = false;
+                self.close_after_save_error = false;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not save your sign-in settings: {error}"));
+                false
+            }
+        }
+    }
+}
+
 impl App for Desktop {
+    fn close_requested(&mut self, _window: cpui::Window) -> bool {
+        if self.persist_login_fields() || self.close_after_save_error {
+            return true;
+        }
+        self.close_after_save_error = true;
+        if let Some(error) = &mut self.error {
+            error.push_str(". Close again to quit without saving.");
+        }
+        self.notifications.wake();
+        false
+    }
+
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.notifications.waker.get_or_init(|| ui.waker());
         self.receive();
+        if let Some(deadline) = self.save_login_at {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.persist_login_fields();
+            } else {
+                ui.request_repaint_after(remaining);
+            }
+        }
         if self.delayed_page.is_some() {
             let remaining = self.spinner_since.map_or(Duration::ZERO, |shown| LOADER_MINIMUM.saturating_sub(shown.elapsed()));
             if remaining.is_zero() {

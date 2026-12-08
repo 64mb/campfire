@@ -246,7 +246,7 @@ impl Api {
     }
 }
 
-fn server_origin(value: &str) -> Result<String> {
+pub fn server_origin(value: &str) -> Result<String> {
     let url = Url::parse(value.trim()).map_err(|_| "Enter an HTTPS server URL, such as https://chat.example.com")?;
     if url.scheme() != "https"
         || url.host_str().is_none()
