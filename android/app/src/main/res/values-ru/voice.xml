@@ -18,6 +18,9 @@
     <string name="voice_connecting">Подключение к голосовому чату…</string>
     <string name="voice_failed">Не удалось подключиться к звонку</string>
     <string name="voice_unavailable">Голосовой чат в этой комнате недоступен</string>
+    <string name="voice_enabled">Голосовой чат включен</string>
+    <string name="voice_disabled">Голосовой чат выключен</string>
+    <string name="voice_participants">В звонке: %1$s</string>
     <string name="voice_enable">Включить голосовой чат</string>
     <string name="voice_disable">Выключить голосовой чат</string>
 </resources>

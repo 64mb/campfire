@@ -227,10 +227,11 @@ internal class VoiceCallService : Service() {
 
     override fun onDestroy() {
         activeService = null
+        // cancel the call coroutine before disposing its native peer
+        scope.cancel()
         runCatching { engine?.close() }
         stopOutputRouting()
         if (engine == null) mutableCall.value = null
-        scope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

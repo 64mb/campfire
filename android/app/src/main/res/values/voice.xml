@@ -18,6 +18,9 @@
     <string name="voice_connecting">Connecting to voice…</string>
     <string name="voice_failed">Could not connect to the voice call</string>
     <string name="voice_unavailable">Voice is unavailable in this room</string>
+    <string name="voice_enabled">Voice is on</string>
+    <string name="voice_disabled">Voice is off</string>
+    <string name="voice_participants">In the call: %1$s</string>
     <string name="voice_enable">Enable voice</string>
     <string name="voice_disable">Disable voice</string>
 </resources>

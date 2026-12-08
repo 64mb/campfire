@@ -5,22 +5,32 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -93,16 +103,33 @@ internal fun RoomVoiceButton(client: Api, room: Room) {
         onDismissRequest = { open = false },
         title = { Text(stringResource(R.string.voice_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(room.name, style = MaterialTheme.typography.titleMedium)
-                val names = current?.participants.orEmpty().joinToString(", ") { it.name }
-                Text(if (current?.enabled == true) names.ifBlank { stringResource(R.string.voice_empty) }
-                    else stringResource(R.string.voice_unavailable))
+                val state = when {
+                    current?.available != true -> R.string.voice_unavailable
+                    current.enabled -> R.string.voice_enabled
+                    else -> R.string.voice_disabled
+                }
+                Text(stringResource(state), style = MaterialTheme.typography.labelLarge)
+                if (current?.available == true && current.enabled) {
+                    val names = current.participants.joinToString(", ") { it.name }
+                    Text(if (names.isBlank()) stringResource(R.string.voice_empty)
+                        else stringResource(R.string.voice_participants, names))
+                }
                 if (denied) Text(stringResource(R.string.voice_permission), color = MaterialTheme.colorScheme.error)
                 if (call != null) Text(stringResource(R.string.voice_already_joined))
                 if (updateFailed) Text(stringResource(R.string.error_request), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                VoiceDialogAction(R.drawable.ic_close, R.string.dismiss) { open = false }
                 if (current?.available == true && current.canManage) {
-                    TextButton(enabled = !changing, onClick = {
+                    VoiceDialogAction(
+                        icon = if (current.enabled) R.drawable.ic_voice_off else R.drawable.ic_voice,
+                        label = if (current.enabled) R.string.voice_disable else R.string.voice_enable,
+                        enabled = !changing,
+                    ) {
                         changing = true
                         updateFailed = false
                         scope.launch {
@@ -116,22 +143,48 @@ internal fun RoomVoiceButton(client: Api, room: Room) {
                                 changing = false
                             }
                         }
-                    }) { Text(stringResource(if (current.enabled) R.string.voice_disable else R.string.voice_enable)) }
+                    }
+                }
+                VoiceDialogAction(
+                    icon = R.drawable.ic_voice_join,
+                    label = R.string.voice_join,
+                    enabled = !changing && call == null && current?.available == true && current.enabled,
+                    primary = true,
+                ) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        open = false
+                        VoiceCallService.join(context, room)
+                    } else {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
             }
         },
-        confirmButton = {
-            TextButton(enabled = !changing && call == null && current?.available == true && current.enabled, onClick = {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    open = false
-                    VoiceCallService.join(context, room)
-                } else {
-                    permission.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }) { Text(stringResource(R.string.voice_join)) }
-        },
-        dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.dismiss)) } },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceDialogAction(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val description = stringResource(label)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(description) } },
+        state = rememberTooltipState(),
+    ) {
+        val content: @Composable () -> Unit = { Icon(painterResource(icon), contentDescription = description) }
+        if (primary) {
+            FilledIconButton(onClick = onClick, enabled = enabled, content = content)
+        } else {
+            IconButton(onClick = onClick, enabled = enabled, content = content)
+        }
+    }
 }
 
 @Composable
