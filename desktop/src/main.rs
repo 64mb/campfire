@@ -429,12 +429,7 @@ impl Desktop {
                 Update::Updates(result) => {
                     self.desktop_updates.busy = false;
                     match result {
-                        Ok(available) => {
-                            self.desktop_updates.available = available;
-                            if self.desktop_updates.available.is_none() {
-                                self.desktop_updates.notice = Some("No newer installer is available for this platform".into());
-                            }
-                        }
+                        Ok(available) => self.desktop_updates.available = available,
                         Err(error) => self.desktop_updates.notice = Some(error),
                     }
                 }
