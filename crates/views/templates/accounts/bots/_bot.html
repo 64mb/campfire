@@ -10,7 +10,7 @@
 
     {% filter link_to(h::routes::edit_account_bot(bot.user.id), h::attrs().class("btn flex-item-justify-end").style("view-transition-name: chat-bot-" ~ bot.user.id)) %}
       {{ h::image_tag(ctx, "pencil.svg", h::attrs().aria_hidden().size(20)) }}
-      <span class="for-screen-reader">Edit {{ bot.user.name }}</span>
+      <span class="for-screen-reader">{{ ctx.text("Edit", "Редактировать") }} {{ bot.user.name }}</span>
 {% endfilter %}  </div>
 
 {% for room in bot.rooms %}    <fieldset class="gap max-width pad border border-radius">
@@ -28,7 +28,7 @@
         <div class="txt-small">
           {% filter button_to_copy_to_clipboard(curl_text_line) %}
             {{ h::image_tag(ctx, "copy-paste.svg", h::attrs().aria_hidden().size(20)) }}
-            <span class="for-screen-reader">Copy message command</span>
+            <span class="for-screen-reader">{{ ctx.text("Copy message command", "Скопировать команду отправки сообщения") }}</span>
 {% endfilter %}        </div>
       </div>
 
@@ -42,7 +42,7 @@
         <div class="txt-small">
           {% filter button_to_copy_to_clipboard(curl_upload_line) %}
             {{ h::image_tag(ctx, "copy-paste.svg", h::attrs().aria_hidden().size(20)) }}
-            <span class="for-screen-reader">Copy attachment command</span>
+            <span class="for-screen-reader">{{ ctx.text("Copy attachment command", "Скопировать команду отправки вложения") }}</span>
 {% endfilter %}        </div>
       </div>
     </fieldset>

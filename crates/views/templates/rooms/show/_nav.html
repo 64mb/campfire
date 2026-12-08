@@ -6,7 +6,7 @@
   <span class="btn btn--reversed btn--faux room--current">
     <h1 class="room__contents txt-medium overflow-ellipsis">
       {%- if room.is_direct() %}
-        <span class="for-screen-reader">Ping with</span>
+        <span class="for-screen-reader">{{ ctx.text("Ping with", "Личный чат с") }}</span>
       {%- endif %}
 
       {{ room.display_name }}
@@ -15,7 +15,8 @@
 
   <a class="btn" style="view-transition-name: edit-room-{{ room.id }}" data-room-id="{{ room.id }}" href="{{ room.edit_path() }}">
     <img aria-hidden="true" src="{{ ctx.asset("menu-dots-horizontal.svg") }}" width="20" height="20" />
-    <span class="for-screen-reader">Settings for this {{ room.noun() }}</span>
+    <span class="for-screen-reader">{% if room.is_direct() %}{{ ctx.text("Settings for this Ping", "Настройки личного чата") }}{% else %}{{ ctx.text("Settings for this room", "Настройки комнаты") }}{% endif %}</span>
 </a>
 
   {% include "rooms/involvements/_bell.html" %}
+  {{ h::language_picker(ctx) }}

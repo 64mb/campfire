@@ -8,24 +8,24 @@
 {% block content %}<section class="panel panel--wide txt-align-center flex flex-column position-relative" style="view-transition-name: custom-styles">
 {% let form = h::form_with(ctx.url(h::routes::account_custom_styles().as_str())).model("account").method("patch").class("flex flex-column gap").data("controller", "form").data("action", "keydown.ctrl+enter->form#submit keydown.meta+enter->form#submit") %}  {% filter form_with(form) %}
     <div class="panel__button">
-      {{ h::translation_button(ctx, "custom_styles") }}
+      {{ h::language_picker(ctx) }}
     </div>
 
     <div class="pad-inline-double margin-inline">
-      <h1 class="margin-none">Custom CSS</h1>
+      <h1 class="margin-none">{{ ctx.text("Custom CSS", "Пользовательские стили CSS") }}</h1>
       <p class="flex flex-wrap align-center justify-center gap margin-none-block-start" style="--column-gap: 0.5ch; --row-gap: 0">
-        <span>Add custom CSS styles.</span>
+        <span>{{ ctx.text("Add custom CSS styles.", "Добавьте свои стили CSS.") }}</span>
         {{ h::image_tag(ctx, "alert.svg", h::attrs().class("flex-inline colorize--black").size(16).aria_hidden()) }}
         <span>Use Caution: you could break things.</span>
       </p>
     </div>
 
     <label class="flex align-start gap flex-item-grow">
-      {{ form.text_area("custom_styles", custom_styles.as_deref(), h::attrs().class("input input--code txt--small").placeholder("Add CSS styles…").autocomplete("off").attr("spellcheck", "false").attr("autocorrect", "off").attr("autocapitalize", "off").rows(16).required(false)) }}
+      {{ form.text_area("custom_styles", custom_styles.as_deref(), h::attrs().class("input input--code txt--small").placeholder(ctx.text("Add CSS styles…", "Добавьте стили CSS…")).autocomplete("off").attr("spellcheck", "false").attr("autocorrect", "off").attr("autocapitalize", "off").rows(16).required(false)) }}
     </label>
 
     {% filter button(h::attrs().class("btn btn--reversed center txt-large").type_("submit")) %}
       {{ h::image_tag(ctx, "check.svg", h::attrs().aria_hidden().size(20)) }}
-      <span class="for-screen-reader">Save changes</span>
+      <span class="for-screen-reader">{{ ctx.text("Save changes", "Сохранить изменения") }}</span>
 {% endfilter %}{% endfilter %}</section>
 {% endblock %}

@@ -69,7 +69,8 @@ async fn ensure_user_exists(c: &mut Ctx) -> Result<()> {
 
 /// `flash.now[:alert] = "Too many requests or unauthorized."; render :new, status:`
 async fn render_rejection(c: &mut Ctx, status: StatusCode) -> Result {
-    c.flash().now("alert", REJECTION);
+    let message = presenters::view_context::request_locale(c).text(REJECTION, "Слишком много попыток или неверные данные для входа.");
+    c.flash().now("alert", message);
     render_new(c, status).await
 }
 

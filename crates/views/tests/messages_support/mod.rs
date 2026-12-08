@@ -4,6 +4,10 @@
 //! canonical token stream that `reference-tools/views/b/canonical.rb` produces.
 #![allow(dead_code)]
 
+#[path = "../support/locale_ui.rs"]
+mod locale_ui;
+use locale_ui::normalize_locale_ui;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -38,8 +42,10 @@ impl Golden {
     /// Runs `render` with the reference request's context.
     pub fn render(&self, render: impl FnOnce(&ViewContext) -> String) -> String {
         let context = &self.json["context"];
-        let asset_path =
-            |logical: &str| self.assets.get(logical).cloned().unwrap_or_else(|| panic!("{}: unknown asset {logical}", self.name));
+        let asset_path = |logical: &str| match logical {
+            "web_locale.js" => "/assets/web_locale-00000000.js".into(),
+            _ => self.assets.get(logical).cloned().unwrap_or_else(|| panic!("{}: unknown asset {logical}", self.name)),
+        };
         let current_user = context["current_user"].as_object().map(|user| CurrentUser {
             id: user["id"].as_i64().unwrap(),
             name: user["name"].as_str().unwrap().to_string(),
@@ -65,6 +71,7 @@ impl Golden {
             operating_system: p["operating_system"].as_str().unwrap_or_default().to_string(),
         };
         let ctx = ViewContext {
+            locale: Default::default(),
             current_user,
             account: AccountSummary {
                 name: context["account"]["name"].as_str().unwrap().to_string(),
@@ -95,19 +102,19 @@ impl Golden {
     /// Asserts DOM parity for a template rendered without a layout against a reference page:
     /// the page's main content (or a frame layout's body) is compared with the whole render.
     pub fn assert_content(&self, actual_html: &str) {
-        let expected = without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap());
+        let expected = normalize_locale_ui(without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap()));
         let expected = if self.kind == "page" {
             let regions = regions_named(&expected, &["main"]);
             regions.into_iter().next().map(|(_, tokens)| tokens).unwrap_or_default()
         } else {
             expected
         };
-        assert_same(&self.name, &trim_whitespace(expected), &trim_whitespace(tokens(actual_html)));
+        assert_same(&self.name, &trim_whitespace(expected), &trim_whitespace(normalize_locale_ui(tokens(actual_html))));
     }
 
     pub fn assert_dom(&self, actual_html: &str) {
-        let expected = without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap());
-        let actual = tokens(actual_html);
+        let expected = normalize_locale_ui(without_forgery_tokens(serde_json::from_value(self.json["expected"].clone()).unwrap()));
+        let actual = normalize_locale_ui(tokens(actual_html));
         if self.kind == "page" {
             let regions = regions(&expected);
             assert!(!regions.is_empty(), "{}: no regions in reference", self.name);
@@ -393,7 +400,7 @@ fn start_tag(html: &str, start: usize) -> (String, String, usize) {
         } else {
             String::new()
         };
-        if !attrs.iter().any(|(k, _)| *k == key) {
+        if key != "data-ru-label" && !attrs.iter().any(|(k, _)| *k == key) {
             attrs.push((key, value));
         }
     }

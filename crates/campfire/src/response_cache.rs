@@ -108,7 +108,8 @@ impl Snapshot {
                 // Opengraph embeds filter links against request_host. Their nested fragments
                 // must have the same origin isolation as the finished response.
                 let origin = hex::encode(Sha256::digest(c.url_for("").as_bytes()));
-                c.app().fragment_cache.namespace(generation).scoped(origin)
+                let locale = crate::controllers::presenters::view_context::request_locale(c).code();
+                c.app().fragment_cache.namespace(generation).scoped(format!("{origin}:{locale}"))
             }
             // An observer error bypasses both caches instead of falling back to an old namespace.
             None => campfire_views::fragment_cache::FragmentCache::new(0),

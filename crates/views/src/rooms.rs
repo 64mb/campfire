@@ -215,25 +215,25 @@ pub struct ClosedsEdit<'a> {
 
 impl Page for OpensNew<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("New chat room".into())
+        Some(self.ctx.text("New chat room", "Новая комната").into())
     }
 }
 
 impl Page for ClosedsNew<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("New chat room".into())
+        Some(self.ctx.text("New chat room", "Новая комната").into())
     }
 }
 
 impl Page for OpensEdit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some(format!("Edit settings for {}", self.form.room.name.as_deref().unwrap_or_default()))
+        Some(format!("{} {}", self.ctx.text("Edit settings for", "Настройки комнаты"), self.form.room.name.as_deref().unwrap_or_default()))
     }
 }
 
 impl Page for ClosedsEdit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some(format!("Edit settings for {}", self.form.room.name.as_deref().unwrap_or_default()))
+        Some(format!("{} {}", self.ctx.text("Edit settings for", "Настройки комнаты"), self.form.room.name.as_deref().unwrap_or_default()))
     }
 }
 
@@ -281,7 +281,7 @@ pub struct DirectsEdit<'a> {
 
 impl Page for DirectsEdit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some(format!("Edit settings for {}", self.edit.display_name))
+        Some(format!("{} {}", self.ctx.text("Edit settings for", "Настройки личного чата"), self.edit.display_name))
     }
 }
 
@@ -308,8 +308,14 @@ pub fn button_to_delete_room(ctx: &ViewContext, room_id: i64, display_name: &str
     let options = h::attrs()
         .method("delete")
         .class("btn btn--negative max-width")
-        .aria("label", format!("Delete {display_name}"))
-        .data("turbo_confirm", "Are you sure you want to delete this room and all messages in it? This can’t be undone.");
+        .aria("label", format!("{} {display_name}", ctx.text("Delete", "Удалить")))
+        .data(
+            "turbo_confirm",
+            ctx.text(
+                "Are you sure you want to delete this room and all messages in it? This can’t be undone.",
+                "Удалить комнату и все сообщения в ней? Это действие необратимо.",
+            ),
+        );
     h::button_to(&url, options, &content)
 }
 

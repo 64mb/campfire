@@ -46,7 +46,7 @@ impl Edit<'_> {
 
 impl Page for Edit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Account settings".into())
+        Some(self.ctx.text("Account settings", "Настройки аккаунта").into())
     }
 }
 
@@ -118,7 +118,7 @@ pub struct BotsIndex<'a> {
 
 impl Page for BotsIndex<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Chat bots".into())
+        Some(self.ctx.text("Chat bots", "Чат-боты").into())
     }
 }
 
@@ -132,7 +132,7 @@ pub struct BotsNew<'a> {
 
 impl Page for BotsNew<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("New chat bot".into())
+        Some(self.ctx.text("New chat bot", "Новый чат-бот").into())
     }
 }
 
@@ -147,7 +147,7 @@ pub struct BotsEdit<'a> {
 
 impl Page for BotsEdit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Edit bot".into())
+        Some(self.ctx.text("Edit bot", "Редактирование бота").into())
     }
 }
 
@@ -161,6 +161,6 @@ pub struct CustomStylesEdit<'a> {
 
 impl Page for CustomStylesEdit<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Custom styles".into())
+        Some(self.ctx.text("Custom styles", "Стили оформления").into())
     }
 }

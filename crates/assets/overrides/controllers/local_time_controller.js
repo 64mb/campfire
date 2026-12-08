@@ -4,9 +4,10 @@ export default class extends Controller {
   static targets = [ "time", "date", "datetime" ]
 
   initialize() {
-    this.timeFormatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short", hourCycle: "h23" })
-    this.dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "long" })
-    this.dateTimeFormatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short", dateStyle: "short", hourCycle: "h23" })
+    const locale = document.documentElement.lang === "ru" ? "ru" : "en"
+    this.timeFormatter = new Intl.DateTimeFormat(locale, { timeStyle: "short", hourCycle: "h23" })
+    this.dateFormatter = new Intl.DateTimeFormat(locale, { dateStyle: "long" })
+    this.dateTimeFormatter = new Intl.DateTimeFormat(locale, { timeStyle: "short", dateStyle: "short", hourCycle: "h23" })
   }
 
   timeTargetConnected(target) {

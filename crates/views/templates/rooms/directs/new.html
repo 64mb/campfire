@@ -7,7 +7,7 @@
     <form class="flex gap flex-item-grow" data-controller="form" data-action="keydown.esc-&gt;form#cancel" action="{{ h::routes::rooms_directs() }}" accept-charset="UTF-8" method="post">
       <a class="btn flex-item-no-shrink" data-turbo-frame="user_sidebar" data-form-target="cancel" href="{{ h::routes::user_sidebar() }}">
         <img aria-hidden="true" src="{{ ctx.asset("arrow-left.svg") }}" />
-        <span class="for-screen-reader">Cancel changes</span>
+        <span class="for-screen-reader">{{ ctx.text("Cancel changes", "Отменить изменения") }}</span>
 </a>
       <section class="autocomplete__container unpad input input--actor">
         <div class="autocomplete__input input flex flex-wrap position-relative flex-item-grow"
@@ -22,9 +22,9 @@
 
       <button name="button" type="submit" class="btn btn--reversed flex-item-no-shrink">
         <img aria-hidden="true" src="{{ ctx.asset("check.svg") }}" />
-        <span class="for-screen-reader">Start Ping</span>
+        <span class="for-screen-reader">{{ ctx.text("Start Ping", "Начать личный чат") }}</span>
 </button></form>
-    <span class="txt-small translucent pad-inline-half center">Type names to ping someone…</span>
+    <span class="txt-small translucent pad-inline-half center">{{ ctx.text("Type names to ping someone…", "Введите имена участников личного чата…") }}</span>
   </div>
 </turbo-frame>
 {%- endblock %}

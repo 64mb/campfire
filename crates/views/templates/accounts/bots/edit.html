@@ -12,11 +12,11 @@
   <hr class="separator full-width margin-block-double">
 
   <div class="flex align-center gap justify-space-between">
-    {% filter button_to(h::routes::account_bot(bot_id), h::attrs().method("delete").class("btn txt--small btn--negative").aria("label", "Delete this chat bot").data("turbo_confirm", "Are you sure you want to permanently remove this bot from the account? This can’t be undone.")) %}
+    {% filter button_to(h::routes::account_bot(bot_id), h::attrs().method("delete").class("btn txt--small btn--negative").aria("label", ctx.text("Delete this chat bot", "Удалить чат-бота")).data("turbo_confirm", ctx.text("Are you sure you want to permanently remove this bot from the account? This can’t be undone.", "Удалить чат-бота из аккаунта? Это действие необратимо."))) %}
       {{ h::image_tag(ctx, "trash.svg", h::attrs().aria_hidden().size(20)) }}
       {{ h::image_tag(ctx, "bot.svg", h::attrs().aria_hidden().size(20)) }}
 {% endfilter %}
-    {% filter button_to(h::routes::account_bot_key(bot_id), h::attrs().method("put").class("btn full-width txt--small btn--negative").aria("label", "Generate a new key").data("turbo_confirm", "Are you sure you want to change the bot key? All usage of this bot must be updated.")) %}
+    {% filter button_to(h::routes::account_bot_key(bot_id), h::attrs().method("put").class("btn full-width txt--small btn--negative").aria("label", ctx.text("Generate a new key", "Создать новый ключ")).data("turbo_confirm", ctx.text("Are you sure you want to change the bot key? All usage of this bot must be updated.", "Сменить ключ бота? Обновите ключ во всех интеграциях, которые его используют."))) %}
       {{ h::image_tag(ctx, "refresh.svg", h::attrs().aria_hidden().size(20)) }}
       {{ h::image_tag(ctx, "key.svg", h::attrs().aria_hidden().size(20)) }}
 {% endfilter %}  </div>

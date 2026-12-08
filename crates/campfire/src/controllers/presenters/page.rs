@@ -119,6 +119,7 @@ impl DetachedRenderer {
         let asset_path = |path: &str| campfire_assets::asset_path(path);
         let stylesheets = crate::controllers::presenters::view_context::stylesheet_tags();
         let ctx = ViewContext {
+            locale: Default::default(),
             current_user: None,
             account: account_summary(account, false),
             flash_notice: None,

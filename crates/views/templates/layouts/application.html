@@ -2,7 +2,7 @@
     implement `crate::layouts::Page` for @page_title / @body_class. content_for regions are the
     head, nav, footer and sidebar blocks; the page itself is the content block. -#}
 <!DOCTYPE html>
-<html>
+<html lang="{{ ctx.locale.code() }}">
   <head>
     {{ h::page_title_tag(self.page_title().as_deref()) }}
 
@@ -26,11 +26,12 @@
     {{ h::custom_styles_tag(ctx) }}
 
     {{ h::raw(ctx.importmap_tags) }}
+    <script type="module" src="{{ ctx.asset("web_locale.js") }}"></script>
 
 {% block head %}{% endblock %}  </head>
 
   <body class="{{ h::body_classes(ctx, self.body_class()) }}" data-controller="local-time lightbox">
-    <a href="#main-content" class="skip-navigation btn">Skip to main content</a>
+    <a href="#main-content" class="skip-navigation btn">{{ ctx.text("Skip to main content", "Перейти к основному содержимому") }}</a>
 
     <nav id="nav">
 {% block nav %}{% endblock %}    </nav>
@@ -54,8 +55,8 @@
 
     {% include "layouts/_lightbox.html" %}
 
-    <a href="/" id="app-logo" aria-label="Campfire home">
-      {{ h::image_tag(ctx, "campfire-icon.png", h::attrs().alt("Campfire logo").attr("width", 256).attr("height", 216)) }}
+    <a href="/" id="app-logo" aria-label="{{ ctx.text("Campfire home", "Главная Campfire") }}">
+      {{ h::image_tag(ctx, "campfire-icon.png", h::attrs().alt(ctx.text("Campfire logo", "Логотип Campfire")).attr("width", 256).attr("height", 216)) }}
     </a>
   </body>
 </html>

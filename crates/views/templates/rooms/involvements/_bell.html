@@ -6,18 +6,18 @@
       <button class="btn" data-action="click->notifications#attemptToSubscribe" data-notifications-target="bell">
         <img aria-hidden="true" src="{{ ctx.asset("notification-bell-loading.svg") }}" width="20" height="20" />
         <img aria-hidden="true" hidden="hidden" src="{{ ctx.asset("notification-bell-alert.svg") }}" width="20" height="20" />
-        <span class="for-screen-reader">Notification settings for this {{ room.noun() }}</span>
+        <span class="for-screen-reader">{% if room.is_direct() %}{{ ctx.text("Notification settings for this Ping", "Настройки уведомлений личного чата") }}{% else %}{{ ctx.text("Notification settings for this room", "Настройки уведомлений комнаты") }}{% endif %}</span>
       </button>
 </turbo-frame>
     <dialog data-notifications-target="notAllowedNotice" class="dialog pad center center-block border-radius border shadow" style="--inline-space: var(--block-space)">
       <div class="flex flex-column txt-align-center">
         <span class="btn btn--faux center txt-x-large">
           <img aria-hidden="true" src="{{ ctx.asset("notification-bell-alert.svg") }}" width="48" height="48" />
-          <span class="for-screen-reader">Notifications alert</span>
+          <span class="for-screen-reader">{{ ctx.text("Notifications alert", "Предупреждение об уведомлениях") }}</span>
         </span>
 
         <section>
-          <h1 class="txt-large margin-none">Notifications aren’t allowed</h1>
+          <h1 class="txt-large margin-none">{{ ctx.text("Notifications aren’t allowed", "Уведомления отключены") }}</h1>
           <div class="txt-align-start margin-block-start">
             {% include "pwa/_browser_settings.html" %}
             {% include "pwa/_system_settings.html" %}
@@ -27,7 +27,7 @@
 
         <form method="dialog" class="flex align-center gap center">
           <button class="btn dialog__close" autofocus="true">
-            <span class="for-screen-reader">Close</span>
+            <span class="for-screen-reader">{{ ctx.text("Close", "Закрыть") }}</span>
             <img aria-hidden="true" src="{{ ctx.asset("remove.svg") }}" width="20" height="20" />
           </button>
         </form>

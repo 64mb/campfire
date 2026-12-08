@@ -16,8 +16,8 @@
           </span>
 
           <span class="direct__author flex max-width min-width border-radius pad-inline-half">
-            <span class="for-screen-reader">New</span>
-            <span class="txt-small overflow-clip">Ping</span>
+            <span class="for-screen-reader">{{ ctx.text("New", "Новый") }}</span>
+            <span class="txt-small overflow-clip">{{ ctx.text("Ping", "Личный чат") }}</span>
           </span>
 {% endfilter %}
         <div id="direct_rooms" contents data-controller="sorted-list" data-action="rooms-list:unread@window->sorted-list#updateItem">
@@ -32,23 +32,23 @@
       <div id="shared_rooms" contents data-controller="sorted-list">
 {% for room in other_memberships %}          {% include "users/sidebars/rooms/_shared.html" %}{% endfor %}      </div>
 
-{% if can_create_rooms %}        {% filter link_to(h::routes::new_rooms_open(), h::attrs().class("rooms__new-btn btn room align-center gap txt-reversed").aria("label", "New Chat Room")) %}
+{% if can_create_rooms %}        {% filter link_to(h::routes::new_rooms_open(), h::attrs().class("rooms__new-btn btn room align-center gap txt-reversed").aria("label", ctx.text("New Chat Room", "Создать комнату"))) %}
           {{ h::image_tag(ctx, "add.svg", h::attrs().size(20).aria_hidden().style("view-transition-name: new-room")) }}
 {% endfilter %}{% endif %}    </div>
 
     <button class="btn sidebar__toggle" data-action="toggle-class#toggle">
       {{ h::image_tag(ctx, "menu.svg", h::attrs().size(20).aria_hidden()) }}
-      <span class="for-screen-reader">Open menu</span>
+      <span class="for-screen-reader">{{ ctx.text("Open menu", "Открыть меню") }}</span>
     </button>
   </div>
 
   <div class="flex align-end sidebar__tools gap justify-end">
     {% filter link_to(h::routes::user_profile(), h::attrs().class("btn avatar flex-item-no-shrink sidebar__tool")) %}
       {{ h::image_tag(ctx, current_user.avatar_path.as_str(), h::attrs().size(48).aria_hidden().style("view-transition-name: avatar-" ~ current_user.id)) }}
-      <span class="for-screen-reader">My Settings</span>
+      <span class="for-screen-reader">{{ ctx.text("My Settings", "Мои настройки") }}</span>
 {% endfilter %}
     {% filter link_to(h::routes::edit_account(), h::attrs().class("btn align-center gap txt-reversed sidebar__tool")) %}
       {{ h::image_tag(ctx, "settings.svg", h::attrs().size(20).aria_hidden().style("view-transition-name: account-settings")) }}
-      <span class="for-screen-reader">Account Settings</span>
+      <span class="for-screen-reader">{{ ctx.text("Account Settings", "Настройки аккаунта") }}</span>
 {% endfilter %}  </div>
 {% endfilter %}{% endblock %}

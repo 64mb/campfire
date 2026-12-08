@@ -150,3 +150,9 @@ test("reference overlay changes only the exact old logo anchor", () => {
   assert.equal(attrs.get("target"), undefined)
   assert.equal(attrs.get("aria-label"), "Campfire home")
 })
+
+test("only successful locale script loads are omitted from network parity", () => {
+  const script = "GET /assets/web_locale-abcd1234.js → 200\n  body: named by its digest\n"
+  assert.equal(maskUiPolishNetwork(script), "")
+  assert.equal(maskUiPolishNetwork(script.replace("→ 200", "→ 404")), script.replace("→ 200", "→ 404"))
+})

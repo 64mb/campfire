@@ -5,6 +5,10 @@ const REQUEST_TIMEOUT = 8000
 const RECONNECT_LIMIT = 3
 const RECOVERY_TIMEOUT = 30000
 
+function text(english, russian) {
+  return document.documentElement.lang === "ru" ? russian : english
+}
+
 class VoiceHttpError extends Error {
   constructor(response) {
     super(`Voice request failed (${response.status})`)
@@ -85,14 +89,14 @@ function accessRevoked(error) {
 
 function voiceError(error) {
   if (error instanceof VoiceHttpError) {
-    if (error.status === 409) return "This voice room is full or the call is already open in another tab."
-    if (accessRevoked(error)) return "You no longer have access to this voice room."
-    if (error.status === 503) return "Voice is temporarily unavailable."
+    if (error.status === 409) return text("This voice room is full or the call is already open in another tab.", "Голосовая комната заполнена или звонок уже открыт в другой вкладке.")
+    if (accessRevoked(error)) return text("You no longer have access to this voice room.", "У вас больше нет доступа к этой голосовой комнате.")
+    if (error.status === 503) return text("Voice is temporarily unavailable.", "Голосовой чат временно недоступен.")
   }
-  if (error.name === "NotAllowedError") return "Allow microphone access in your browser and try again."
-  if (error.name === "NotFoundError") return "Connect a microphone and try again."
-  if (error.name === "NotReadableError") return "The microphone is busy or unavailable."
-  return "Could not connect to voice. Try again."
+  if (error.name === "NotAllowedError") return text("Allow microphone access in your browser and try again.", "Разрешите браузеру доступ к микрофону и попробуйте снова.")
+  if (error.name === "NotFoundError") return text("Connect a microphone and try again.", "Подключите микрофон и попробуйте снова.")
+  if (error.name === "NotReadableError") return text("The microphone is busy or unavailable.", "Микрофон занят или недоступен.")
+  return text("Could not connect to voice. Try again.", "Не удалось подключиться к голосовому чату. Попробуйте снова.")
 }
 
 class RoomVoice {
@@ -110,8 +114,8 @@ class RoomVoice {
     })
     this.title = element("h2", "", { id: "room-voice-title", tabindex: "-1" })
     this.status = element("p", "", { role: "status" })
-    this.participants = element("ul", "", { "aria-label": "Voice participants" })
-    this.toggle = button("Voice", () => {
+    this.participants = element("ul", "", { "aria-label": text("Voice participants", "Участники звонка") })
+    this.toggle = button(text("Voice", "Голос"), () => {
       if (this.call) {
         this.title.focus()
         return
@@ -122,19 +126,19 @@ class RoomVoice {
     })
     this.toggle.classList.add("room-voice-toggle")
     this.toggle.setAttribute("aria-controls", this.panel.id)
-    this.close = button("Close", () => {
+    this.close = button(text("Close", "Закрыть"), () => {
       this.open = false
       this.noticeRoom = null
       this.notice = ""
       this.render()
       this.toggle.focus()
     })
-    this.join = button("Join voice", () => this.joinRoom())
-    this.leave = button("Leave voice", () => this.leaveCall())
-    this.mute = button("Mute microphone", () => this.toggleMute())
-    this.deafen = button("Deafen", () => this.toggleDeafen())
-    this.play = button("Play call audio", () => this.playAll())
-    this.manage = button("Enable voice", () => this.toggleRoom())
+    this.join = button(text("Join voice", "Войти в звонок"), () => this.joinRoom())
+    this.leave = button(text("Leave voice", "Выйти из звонка"), () => this.leaveCall())
+    this.mute = button(text("Mute microphone", "Выключить микрофон"), () => this.toggleMute())
+    this.deafen = button(text("Deafen", "Выключить звук"), () => this.toggleDeafen())
+    this.play = button(text("Play call audio", "Включить звук звонка"), () => this.playAll())
+    this.manage = button(text("Enable voice", "Включить голосовой чат"), () => this.toggleRoom())
     const actions = element("div", "", { class: "room-voice-actions" })
     actions.append(this.join, this.mute, this.deafen, this.play, this.leave, this.manage, this.close)
     this.panel.append(this.title, this.status, this.participants, actions)
@@ -202,11 +206,11 @@ class RoomVoice {
       room.status = status
       if (call && this.call === call) {
         if (!status.enabled || !status.available) {
-          this.leaveCall("Voice was turned off or became unavailable.")
+          this.leaveCall(text("Voice was turned off or became unavailable.", "Голосовой чат выключен или недоступен."))
           return
         }
         if (peerId !== undefined && call.connection?.id === peerId && status.peer_active === false) {
-          this.leaveCall("Your voice connection was closed.")
+          this.leaveCall(text("Your voice connection was closed.", "Соединение с голосовым чатом закрыто."))
         }
       }
     } catch (error) {
@@ -234,12 +238,12 @@ class RoomVoice {
     this.toggle.hidden = !this.room ||
       (!call && !visibleStatus?.can_manage && !(visibleStatus?.enabled && visibleStatus.available))
     this.toggle.setAttribute("aria-expanded", String(this.open || Boolean(call)))
-    this.toggle.textContent = call ? "In voice" : "Voice"
+    this.toggle.textContent = call ? text("In voice", "В звонке") : text("Voice", "Голос")
 
     const show = Boolean(call || (room && this.open))
     this.panel.hidden = !show
     if (!show) return
-    this.title.textContent = `Voice · ${room.name}`
+    this.title.textContent = `${text("Voice", "Голос")} · ${room.name}`
     this.close.hidden = Boolean(call)
     this.join.hidden = Boolean(call || this.noticeRoom || !status?.enabled)
     this.join.disabled = !canJoin
@@ -252,19 +256,19 @@ class RoomVoice {
     this.play.hidden = !call?.connection?.playBlocked
     this.manage.hidden = !status?.can_manage || Boolean(this.noticeRoom) || (Boolean(call) && this.room?.url !== room.url)
     this.manage.disabled = Boolean(room.managing) || (!status?.enabled && !status?.available)
-    this.manage.textContent = status?.enabled ? "Disable voice" : "Enable voice"
+    this.manage.textContent = status?.enabled ? text("Disable voice", "Выключить голосовой чат") : text("Enable voice", "Включить голосовой чат")
 
     const participants = status?.participants ?? []
     const state = call && {
-      joining: "Connecting…",
-      reconnecting: "Reconnecting…",
-      connected: call.deafened ? "Deafened" : call.muted ? "Microphone muted" : "Microphone on"
+      joining: text("Connecting…", "Подключение…"),
+      reconnecting: text("Reconnecting…", "Переподключение…"),
+      connected: call.deafened ? text("Deafened", "Звук выключен") : call.muted ? text("Microphone muted", "Микрофон выключен") : text("Microphone on", "Микрофон включен")
     }[call.phase]
-    const message = this.notice || state || (!status?.available && "Voice is unavailable.") ||
-      (!status.enabled && "Voice is disabled for this room.") ||
-      (!participants.length && "No participants") || ""
+    const message = this.notice || state || (!status?.available && text("Voice is unavailable.", "Голосовой чат недоступен.")) ||
+      (!status.enabled && text("Voice is disabled for this room.", "В этой комнате голосовой чат выключен.")) ||
+      (!participants.length && text("No participants", "Нет участников")) || ""
     if (this.status.textContent !== message) this.status.textContent = message
-    const names = participants.map(person => String(person.user_id) === currentUser() ? `${person.name} (you)` : person.name)
+    const names = participants.map(person => String(person.user_id) === currentUser() ? `${person.name} (${text("you", "вы")})` : person.name)
     if (names.length !== this.participants.children.length ||
         names.some((name, index) => this.participants.children[index].textContent !== name)) {
       this.participants.replaceChildren(...names.map(name => element("li", name)))
@@ -283,9 +287,9 @@ class RoomVoice {
     try {
       await request(room.url, "PATCH", { enabled })
       room.status = { ...room.status, enabled }
-      if (!enabled && this.call?.room === room) this.leaveCall("Voice was turned off.")
+      if (!enabled && this.call?.room === room) this.leaveCall(text("Voice was turned off.", "Голосовой чат выключен."))
     } catch (error) {
-      this.notice = accessRevoked(error) ? voiceError(error) : "Could not change the voice setting."
+      this.notice = accessRevoked(error) ? voiceError(error) : text("Could not change the voice setting.", "Не удалось изменить настройку голосового чата.")
     } finally {
       room.managing = false
       this.refreshRoom(room)
@@ -297,7 +301,7 @@ class RoomVoice {
     const room = this.room
     if (this.call || !room?.status?.enabled || !room.status.available) return
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
-      this.notice = "Voice requires WebRTC and microphone access over HTTPS."
+      this.notice = text("Voice requires WebRTC and microphone access over HTTPS.", "Для голосового чата нужны WebRTC, доступ к микрофону и HTTPS.")
       this.render()
       return
     }
@@ -321,7 +325,7 @@ class RoomVoice {
       }
       call.stream = stream
       track.addEventListener("ended", () => {
-        if (this.call === call) this.leaveCall("Your microphone disconnected.")
+        if (this.call === call) this.leaveCall(text("Your microphone disconnected.", "Микрофон отключился."))
       }, { once: true })
       this.applyAudioState()
       await this.connect(call)
@@ -402,7 +406,7 @@ class RoomVoice {
     clearTimeout(call.reconnect)
     if (!call.recoveryDeadline) {
       call.recoveryDeadline = setTimeout(() => {
-        if (this.call === call) this.leaveCall("Voice connection lost. Join again to reconnect.")
+        if (this.call === call) this.leaveCall(text("Voice connection lost. Join again to reconnect.", "Связь потеряна. Войдите в звонок снова."))
       }, RECOVERY_TIMEOUT)
     }
     call.phase = "reconnecting"
@@ -410,7 +414,7 @@ class RoomVoice {
     call.reconnect = setTimeout(async () => {
       if (this.call !== call || call.retrying || !navigator.onLine) return
       if (call.retries >= RECONNECT_LIMIT) {
-        this.leaveCall("Voice connection lost. Join again to reconnect.")
+        this.leaveCall(text("Voice connection lost. Join again to reconnect.", "Связь потеряна. Войдите в звонок снова."))
         return
       }
       call.retrying = true

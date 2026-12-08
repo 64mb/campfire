@@ -110,6 +110,10 @@ path. See the [design notes](docs/voice-research.md).
 
 ## Known differences
 
+- The web interface selects English or Russian from the browser's language preferences.
+  Its flag menu saves an explicit language choice in a browser cookie. Password fields on
+  sign-in, registration and profile forms have a visibility button.
+
 - Existing rooms can optionally host browser audio calls through the built-in WebRTC SFU.
   Room settings are stored in a separate additive SQLite table
 

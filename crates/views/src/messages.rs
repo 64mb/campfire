@@ -193,15 +193,15 @@ impl<'de> Deserialize<'de> for MessageItem {
 }
 
 /// `EmojiHelper::REACTIONS`.
-pub const REACTIONS: [(&str, &str); 8] = [
-    ("👍", "Thumbs up"),
-    ("👏", "Clapping"),
-    ("👋", "Waving hand"),
-    ("💪", "Muscle"),
-    ("❤️", "Red heart"),
-    ("😂", "Face with tears of joy"),
-    ("🎉", "Party popper"),
-    ("🔥", "Fire"),
+pub const REACTIONS: [(&str, &str, &str); 8] = [
+    ("👍", "Thumbs up", "Нравится"),
+    ("👏", "Clapping", "Аплодисменты"),
+    ("👋", "Waving hand", "Приветствие"),
+    ("💪", "Muscle", "Сила"),
+    ("❤️", "Red heart", "Сердце"),
+    ("😂", "Face with tears of joy", "Смех до слез"),
+    ("🎉", "Party popper", "Праздник"),
+    ("🔥", "Fire", "Огонь"),
 ];
 
 impl MessageView {

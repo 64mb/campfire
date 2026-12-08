@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use campfire_db::{Account, User};
 use campfire_kit::{Ctx, Error, Format, Response, Result, StatusCode, format};
 use campfire_views::recorded::RecordedPage;
-use campfire_views::{AccountSummary, CurrentUser, Platform, ViewContext};
+use campfire_views::{AccountSummary, CurrentUser, Locale, Platform, ViewContext};
 
 use crate::app::AppCtx;
 use crate::concerns;
@@ -31,6 +31,10 @@ pub struct Layout {
     pub last_room_visited_id: Option<i64>,
     pub vapid_public_key: Option<String>,
     pub app_version: String,
+}
+
+pub(crate) fn request_locale(c: &Ctx) -> Locale {
+    Locale::from_preferences(c.cookies.get("campfire_locale"), c.request.header("accept-language"))
 }
 
 impl Layout {
@@ -82,6 +86,7 @@ impl Layout {
 
         let asset_path = |path: &str| campfire_assets::asset_path(path);
         let ctx = ViewContext {
+            locale: request_locale(c),
             current_user: self.current_user.clone(),
             account: self.account.clone(),
             flash_notice,
@@ -121,7 +126,11 @@ impl Layout {
 /// kit keeps as parts rather than joining them.
 pub fn render_recorded(c: &mut Ctx, status: StatusCode, template: Format, page: RecordedPage) -> Response {
     let (text, fragments) = page.into_parts();
-    c.render_spliced(status, template, text, fragments)
+    let mut response = c.render_spliced(status, template, text, fragments);
+    let language = request_locale(c).code();
+    response.headers.insert("content-language", axum::http::HeaderValue::from_static(language));
+    response.headers.append("vary", axum::http::HeaderValue::from_static("Accept-Language, Cookie"));
+    response
 }
 
 /// The layout's `stylesheet_link_tag :all, "data-turbo-track": "reload"`: the assets are fixed at

@@ -18,7 +18,7 @@
       <label class="switch flex-item-no-shrink">
         <input type="checkbox" name="user_ids[]" value="{{ user.id }}" class="switch__input"{% if selected %} checked="checked"{% endif %} />
         <span class="switch__btn round"></span>
-        <span class="for-screen-reader">Give {{ user.name }} access to this room</span>
+        <span class="for-screen-reader">{{ ctx.text("Give", "Предоставить доступ к комнате:") }} {{ user.name }}{{ ctx.text(" access to this room", "") }}</span>
       </label>
     {%- endif %}
   {%- endif %}

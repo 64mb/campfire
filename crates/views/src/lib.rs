@@ -9,6 +9,8 @@ pub mod first_runs;
 pub mod fragment_cache;
 pub mod helpers;
 pub mod layouts;
+mod locale;
+pub use locale::Locale;
 pub mod messages;
 pub mod pwa;
 pub mod recorded;
@@ -22,6 +24,7 @@ pub mod welcome;
 /// Per-request state every page needs: what `ApplicationController`, the layout and the
 /// helpers read from `Current`, `request`, `flash` and the session.
 pub struct ViewContext<'a> {
+    pub locale: Locale,
     pub current_user: Option<CurrentUser>,
     pub account: AccountSummary,
     pub flash_notice: Option<String>,
@@ -54,6 +57,10 @@ pub struct ViewContext<'a> {
 }
 
 impl ViewContext<'_> {
+    pub fn text<'a>(&self, english: &'a str, russian: &'a str) -> &'a str {
+        self.locale.text(english, russian)
+    }
+
     pub fn asset(&self, logical_path: &str) -> String {
         (self.asset_path)(logical_path)
     }

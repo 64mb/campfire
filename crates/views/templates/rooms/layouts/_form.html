@@ -3,11 +3,11 @@
 {%- if room.id.is_some() %}<input type="hidden" name="_method" value="patch" />{% else %}{% endif %}
   <div class="flex align-center gap">
     {%- if can_administer %}
-      {{ h::translation_button(ctx, "room_name") }}
+      {{ h::language_picker(ctx) }}
 
       <label class="flex-item-grow txt-large">
-        <input name="room[name]" id="room_name" class="input full-width" required="required" autofocus="autofocus" placeholder="Name the room" data-turbo-permanent="true" data-action="keydown.enter-&gt;form#submit:prevent" type="text"{% if let Some(name) = room.name %} value="{{ name }}"{% endif %} />
-        <span class="for-screen-reader">Name this room</span>
+        <input name="room[name]" id="room_name" class="input full-width" required="required" autofocus="autofocus" placeholder="{{ ctx.text("Name the room", "Название комнаты") }}" data-turbo-permanent="true" data-action="keydown.enter-&gt;form#submit:prevent" type="text"{% if let Some(name) = room.name %} value="{{ name }}"{% endif %} />
+        <span class="for-screen-reader">{{ ctx.text("Name this room", "Назовите комнату") }}</span>
       </label>
     {%- else %}
       <h1 class="flex-item-grow txt-x-large">
@@ -23,6 +23,6 @@
   </section>
 
   {%- if can_administer %}
-  <button name="button" type="submit" class="btn btn--reversed txt-large center"><img aria-hidden="true" src="{{ ctx.asset("check.svg") }}" width="20" height="20" /><span class="for-screen-reader">Save</span></button>
+  <button name="button" type="submit" class="btn btn--reversed txt-large center"><img aria-hidden="true" src="{{ ctx.asset("check.svg") }}" width="20" height="20" /><span class="for-screen-reader">{{ ctx.text("Save", "Сохранить") }}</span></button>
   {%- endif %}
 </form>

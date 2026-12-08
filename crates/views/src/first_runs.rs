@@ -15,7 +15,7 @@ pub struct Show<'a> {
 
 impl Page for Show<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Set up Campfire".into())
+        Some(self.ctx.text("Set up Campfire", "Настройка Campfire").into())
     }
     fn body_class(&self) -> Option<&str> {
         Some("signup")

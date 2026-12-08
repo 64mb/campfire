@@ -60,10 +60,20 @@ pub fn button_to_change_involvement<'r>(ctx: &ViewContext, room: impl std::borro
         &campfire_routes::room_involvement(room.id),
         vec![("involvement", Param::One(next_involvement(room.direct, involvement).to_string()))],
     );
+    let label = ctx.text(
+        humanize_involvement(involvement),
+        match involvement {
+            "mentions" => "Уведомления об упоминаниях",
+            "everything" => "Уведомления обо всех сообщениях",
+            "nothing" => "Уведомления отключены",
+            "invisible" => "Уведомления отключены, комната скрыта в списке",
+            _ => "",
+        },
+    );
     let content = format!(
         "{}{}",
         image_tag(ctx, format!("notification-bell-{involvement}.svg"), attrs().aria_hidden().size(20)).0,
-        content_tag_text("span", attrs().class("for-screen-reader").id(label_id.as_str()), humanize_involvement(involvement)).0
+        content_tag_text("span", attrs().class("for-screen-reader").id(label_id.as_str()), label).0
     );
     let options = attrs()
         .method("put")

@@ -5,11 +5,11 @@
         {{ h::account_logo_tag(ctx, Some("center margin-block-end txt-large")) }}
         <div class="flex align-center gap">
           <div class="system-welcome--translation">
-            {{ h::translation_button(ctx, "invite_message") }}
+            {{ h::language_picker(ctx) }}
           </div>
           <p>
-            <strong>Welcome to Campfire</strong><br>
-            To invite people to chat, share the join link below.
+            <strong>{{ ctx.text("Welcome to Campfire", "Добро пожаловать в Campfire") }}</strong><br>
+            {{ ctx.text("To invite people to chat, share the join link below.", "Поделитесь ссылкой ниже, чтобы пригласить людей в чат.") }}
           </p>
         </div>
         {% include "accounts/_invite.html" %}

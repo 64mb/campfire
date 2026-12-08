@@ -11,24 +11,24 @@
         <legend class="txt-large txt-align-center"><strong>{{ ctx.account.name }}</strong></legend>
 
         <div class="flex align-center gap">
-          {{ h::translation_button(ctx, "email_address") }}
+          {{ h::language_picker(ctx) }}
           <label class="flex align-center gap input input--actor txt-large">
-            {{ form.email_field("email_address", None, h::attrs().required(true).class("input").autofocus().autocomplete("username").placeholder("Enter your email address").attr_opt("value", email_address.as_deref())) }}
+            {{ form.email_field("email_address", None, h::attrs().required(true).class("input").autofocus().autocomplete("username").placeholder(ctx.text("Enter your email address", "Электронная почта")).attr_opt("value", email_address.as_deref())) }}
             {{ h::image_tag(ctx, "email.svg", h::attrs().aria_hidden().size(24).class("colorize--black")) }}
           </label>
         </div>
 
         <div class="flex align-center gap">
-          {{ h::translation_button(ctx, "password") }}
+          {{ h::language_picker(ctx) }}
           <label class="flex align-center gap input input--actor txt-large">
-            {{ form.password_field("password", h::attrs().required(true).class("input").autocomplete("current-password").placeholder("Enter your password").maxlength(72)) }}
-            {{ h::image_tag(ctx, "password.svg", h::attrs().aria_hidden().size(24).class("colorize--black")) }}
+            {{ form.password_field("password", h::attrs().required(true).class("input").autocomplete("current-password").placeholder(ctx.text("Enter your password", "Введите пароль")).maxlength(72)) }}
           </label>
+          {% include "users/_password_toggle.html" %}
         </div>
 
         {% filter button(h::attrs().class("btn btn--reversed center txt-large").type_("submit").name("log_in")) %}
           {{ h::image_tag(ctx, "arrow-right.svg", h::attrs().aria_hidden()) }}
-          <span class="for-screen-reader">Go</span>
+          <span class="for-screen-reader">{{ ctx.text("Go", "Войти") }}</span>
 {% endfilter %}      </fieldset>
 {% endfilter %}  </div>
 

@@ -1,38 +1,38 @@
 {% if !(ctx.platform.chrome || (ctx.platform.firefox && !ctx.platform.android)) %}  <details class="notifications-help pwa__instructions hide-in-pwa" data-controller="pwa-install" data-pwa-install-prompting-class="pwa--can-install" data-notifications-target="details">
     <summary class="btn">
       {{ h::image_tag(ctx, "external/install.svg", h::attrs().aria_hidden().size(20)) }}
-      <strong>Install Campfire as a web app.</strong>
+      <strong>{{ ctx.text("Install Campfire as a web app.", "Установите Campfire как веб-приложение.") }}</strong>
       {{ h::image_tag(ctx, "disclosure.svg", h::attrs().aria_hidden().size(10).class("disclosure")) }}
     </summary>
 
 {% if ctx.platform.edge %}        <ol>
-          <li>Click <em>{{ h::image_tag(ctx, "install-edge.svg", h::attrs().alt("the app available - install Campfire chat button").size(16)) }}</em>in the address bar.</li>
-          <li>Click <em>Install</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "install-edge.svg", h::attrs().alt(ctx.text("the app available - install Campfire chat button", "кнопка установки Campfire")).size(16)) }}</em>{{ ctx.text("in the address bar.", " в адресной строке.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Install", "Установить") }}</em>.</li>
         </ol>
 {% elif ctx.platform.chrome && ctx.platform.android %}        <ol>
-          <li>Tap the <em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt("More options").size(16)) }}</em> menu button.</li>
-          <li>Tap <em>Install app</em> in the menu.</li>
+          <li>{{ ctx.text("Tap the ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt(ctx.text("More options", "Дополнительные параметры")).size(16)) }}</em>{{ ctx.text(" menu button.", " для открытия меню.") }}</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Install app", "Установить приложение") }}</em>{{ ctx.text(" in the menu.", " в меню.") }}</li>
         </ol>
 {% elif ctx.platform.firefox && ctx.platform.android %}        <ol>
-          <li>Tap the <em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt("More options").size(16)) }}</em> menu button.</li>
-          <li>Tap <em>Install</em> in the menu.</li>
+          <li>{{ ctx.text("Tap the ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt(ctx.text("More options", "Дополнительные параметры")).size(16)) }}</em>{{ ctx.text(" menu button.", " для открытия меню.") }}</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Install", "Установить") }}</em>{{ ctx.text(" in the menu.", " в меню.") }}</li>
         </ol>
 {% elif ctx.platform.safari && ctx.platform.desktop %}        <ol>
-          <li>Click <em>File</em> in the top left.</li>
-          <li>Click <em>Add to Dock…</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("File", "Файл") }}</em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Add to Dock…", "Добавить в Dock…") }}</em>.</li>
         </ol>
-{% elif (ctx.platform.safari || ctx.platform.chrome) && ctx.platform.ios %}        <p>To receive push notifications in {{ h::capitalize(ctx.platform.browser.as_str()) }} for {{ ctx.platform.operating_system }}, you must install Campfire as a web app.</p>
+{% elif (ctx.platform.safari || ctx.platform.chrome) && ctx.platform.ios %}        <p>{{ ctx.text("To receive push notifications in", "Чтобы получать push-уведомления в") }} {{ h::capitalize(ctx.platform.browser.as_str()) }} {{ ctx.text("for", "на") }} {{ ctx.platform.operating_system }}{{ ctx.text(", you must install Campfire as a web app.", ", установите Campfire как веб-приложение.") }}</p>
         <ol>
-          <li>Tap <em>{{ h::image_tag(ctx, "external/share.svg", h::attrs().alt("the share button").size(20)) }}</em></li>
-          <li>Tap <em>Add to Home Screen</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/share.svg", h::attrs().alt(ctx.text("the share button", "кнопка «Поделиться»")).size(20)) }}</em></li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Add to Home Screen", "На экран «Домой»") }}</em>.</li>
         </ol>
-{% else %}        <p>Some platforms require you to install Campfire as a web app to receive push notifications.</p>
+{% else %}        <p>{{ ctx.text("Some platforms require you to install Campfire as a web app to receive push notifications.", "На некоторых платформах для push-уведомлений нужно установить Campfire как веб-приложение.") }}</p>
 {% endif %}
     <div class="margin-block-start txt-align-center pwa__installer">
       <hr class="separator margin-block">
       <button class="btn btn--reversed center" data-action="pwa-install#promptInstall">
         {{ h::image_tag(ctx, "external/install.svg", h::attrs().aria_hidden()) }}
-        Install now
+        {{ ctx.text("Install now", "Установить") }}
       </button>
     </div>
   </details>

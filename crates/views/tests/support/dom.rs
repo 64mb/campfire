@@ -5,6 +5,10 @@
 
 use std::cell::RefCell;
 
+#[path = "locale_ui.rs"]
+mod locale_ui;
+use locale_ui::normalize_locale_ui;
+
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, CommentToken, DoctypeToken, EndTag, NullCharacterToken, StartTag, TagToken, Token, TokenSink,
@@ -63,6 +67,7 @@ impl TokenSink for Sink {
                 self.flush_text();
                 match tag.kind {
                     StartTag => {
+                        attrs.retain(|(name, _)| name != "data-ru-label");
                         attrs.sort();
                         let attrs: String = attrs.iter().map(|(k, v)| format!(" {k}={v:?}")).collect();
                         self.lines.borrow_mut().push(format!("<{name}{attrs}>"));
@@ -97,7 +102,7 @@ pub fn normalize_html(html: &str) -> Vec<String> {
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     tokenizer.sink.flush_text();
-    tokenizer.sink.lines.take()
+    normalize_locale_ui(tokenizer.sink.lines.take())
 }
 
 /// A readable report of the first differences between two normalized documents, or `None`.

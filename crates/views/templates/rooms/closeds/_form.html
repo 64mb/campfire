@@ -5,11 +5,11 @@
       <li class="flex align-center gap margin-none">
         <figure class="avatar flex-item-no-shrink" style="--avatar-border-radius: 0; --avatar-size: 4ch;">
           <img aria-hidden="true" class="colorize--black" style="background-color: transparent" src="{{ ctx.asset("everyone.svg") }}" />
-          <span class="for-screen-reader">Everyone</span>
+          <span class="for-screen-reader">{{ ctx.text("Everyone", "Все") }}</span>
         </figure>
 
         <div class="min-width">
-          <div class="overflow-ellipsis fill-shade"><strong>Everyone</strong></div>
+          <div class="overflow-ellipsis fill-shade"><strong>{{ ctx.text("Everyone", "Все") }}</strong></div>
         </div>
 
         <hr class="separator" aria-hidden="true">
@@ -18,7 +18,7 @@
           <label for="room_type" class="switch">
             <input type="checkbox" id="room_type" class="switch__input">
             <span class="switch__btn round"></span>
-            <span class="for-screen-reader">Give everyone access to this room</span>
+            <span class="for-screen-reader">{{ ctx.text("Give everyone access to this room", "Разрешить доступ к комнате всем") }}</span>
           </label>
 </a>
       </li>

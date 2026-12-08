@@ -23,7 +23,7 @@ pub struct New<'a> {
 
 impl Page for New<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Sign in".into())
+        Some(self.ctx.text("Sign in", "Вход").into())
     }
 }
 
@@ -36,7 +36,14 @@ pub struct IncompatibleBrowser<'a> {
 
 impl Page for IncompatibleBrowser<'_> {
     fn page_title(&self) -> Option<String> {
-        Some(if self.ctx.platform.apple_messages { "Campfire" } else { "Unsupported browser" }.into())
+        Some(
+            if self.ctx.platform.apple_messages {
+                "Campfire"
+            } else {
+                self.ctx.text("Unsupported browser", "Неподдерживаемый браузер")
+            }
+            .into(),
+        )
     }
 }
 

@@ -35,7 +35,7 @@ export class NetworkLog {
     const request = response.request()
     const url = new URL(response.url())
     if (!/^https?:$/.test(url.protocol) || url.origin !== this.origin || request.resourceType() === "websocket") return
-    const headers = await response.allHeaders().catch(() => response.headers())
+    const headers = normalizeLocaleHeaders(await response.allHeaders().catch(() => response.headers()))
     const shape = Object.keys(headers).filter((name) => !TRANSPORT_HEADERS.has(name)).sort()
     const values = shape.filter((name) => VALUE_HEADERS.has(name)).map((name) => `${name}: ${maskText(normalizeHeaderValue(name, headers[name]), this.options)}`)
     const cookies = (await response.headersArray().catch(() => [])).filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => cookieShape(h.value)).sort()
@@ -121,6 +121,18 @@ function describeRequest(request: Request, origin: string, options: NormalizeOpt
   const nav = request.isNavigationRequest() ? " (navigation)" : ""
   const target = DIGESTED_ASSET.test(url.pathname) ? url.pathname + url.search : maskText(url.pathname + url.search, options)
   return `${request.method()} ${target}${nav}`.replace(origin, "")
+}
+
+// negotiated locale adds these headers to rendered responses
+export function normalizeLocaleHeaders(headers: Record<string, string>): Record<string, string> {
+  if (!["en", "ru"].includes(headers["content-language"] ?? "")) return headers
+  const normalized = { ...headers }
+  delete normalized["content-language"]
+  const vary = headers.vary?.split(",").map((value) => value.trim()).filter((value) =>
+    !["accept-language", "cookie"].includes(value.toLowerCase()))
+  if (vary?.length) normalized.vary = vary.join(", ")
+  else delete normalized.vary
+  return normalized
 }
 
 function normalizeHeaderValue(name: string, value: string): string {

@@ -33,7 +33,7 @@ pub struct Index<'a> {
 
 impl Page for Index<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Search".into())
+        Some(self.ctx.text("Search", "Поиск").into())
     }
 
     fn body_class(&self) -> Option<&str> {

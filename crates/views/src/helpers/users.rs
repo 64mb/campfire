@@ -81,7 +81,7 @@ pub fn curl_upload_line(url: impl AsRef<str>) -> String {
 
 /// `account_logo_tag(style:)`. A nil style leaves a trailing space in the class.
 pub fn account_logo_tag(ctx: &ViewContext, style: Option<&str>) -> Html {
-    let image = image_tag(ctx, &ctx.account.logo_url, attrs().alt("Account logo").size(300));
+    let image = image_tag(ctx, &ctx.account.logo_url, attrs().alt(ctx.text("Account logo", "Логотип аккаунта")).size(300));
     content_tag("figure", attrs().class(format!("account-logo avatar {}", style.unwrap_or(""))), &image.0)
 }
 
@@ -90,7 +90,7 @@ pub fn profile_form_submit_button(ctx: &ViewContext) -> Html {
     let content = format!(
         "{}{}",
         image_tag(ctx, "check.svg", attrs().aria_hidden().size(20)).0,
-        content_tag_text("span", attrs().class("for-screen-reader"), "Save changes").0
+        content_tag_text("span", attrs().class("for-screen-reader"), ctx.text("Save changes", "Сохранить изменения")).0
     );
     content_tag("button", attrs().class("btn btn--reversed center txt-large").type_("submit"), &content)
 }

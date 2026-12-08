@@ -60,7 +60,7 @@ pub fn link_back_to(ctx: &ViewContext, destination: impl std::fmt::Display) -> H
     let content = format!(
         "{}{}",
         image_tag(ctx, "arrow-left.svg", attrs().aria_hidden().size(20)).0,
-        content_tag_text("span", attrs().class("for-screen-reader"), "Go Back").0
+        content_tag_text("span", attrs().class("for-screen-reader"), ctx.text("Go Back", "Назад")).0
     );
     link_to(&destination.to_string(), attrs().class("btn"), &content)
 }

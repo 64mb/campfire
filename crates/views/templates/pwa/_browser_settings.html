@@ -1,85 +1,85 @@
 {% if !((ctx.platform.safari || ctx.platform.chrome) && ctx.platform.ios) %}  <details class="notifications-help" data-notifications-target="details">
     <summary class="btn">
       {{ h::image_tag(ctx, "external/web.svg", h::attrs().aria_hidden().size(20)) }}
-      <strong>Check your {{ h::capitalize(ctx.platform.browser.as_str()) }} settings</strong>
+      <strong>{{ ctx.text("Check your", "Проверьте настройки") }} {{ h::capitalize(ctx.platform.browser.as_str()) }}{{ ctx.text(" settings", "") }}</strong>
       {{ h::image_tag(ctx, "disclosure.svg", h::attrs().aria_hidden().size(10).class("disclosure")) }}
     </summary>
 
 {% if ctx.platform.firefox && ctx.platform.android %}        <ol>
-          <li>Tap <em>{{ h::image_tag(ctx, "lock.svg", h::attrs().alt("the View site information button").size(20)) }}</em> in the address bar.</li>
-          <li>Tap <em>Notification</em> to change to <em>Allowed</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "lock.svg", h::attrs().alt(ctx.text("the View site information button", "кнопка сведений о сайте")).size(20)) }}</em>{{ ctx.text(" in the address bar.", " в адресной строке.") }}</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Notification", "Уведомления") }}</em>{{ ctx.text(" to change to ", " и выберите ") }}<em>{{ ctx.text("Allowed", "Разрешено") }}</em>.</li>
         </ol>
-{% elif ctx.platform.edge && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for this website.</h2>
+{% elif ctx.platform.edge && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for this website.", "Включите уведомления для этого сайта.") }}</h2>
         <ol>
-          <li>Click <em>{{ h::image_tag(ctx, "lock.svg", h::attrs().alt("the View site information button").size(20)) }}</em> left of the address bar.</li>
-          <li>Under <em>Permissions for this site &gt; Notifications</em>, choose <em>Allow</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "lock.svg", h::attrs().alt(ctx.text("the View site information button", "кнопка сведений о сайте")).size(20)) }}</em>{{ ctx.text(" left of the address bar.", " слева от адресной строки.") }}</li>
+          <li>{{ ctx.text("Under ", "В разделе ") }}<em>{{ ctx.text("Permissions for this site > Notifications", "Разрешения для этого сайта → Уведомления") }}</em>{{ ctx.text(", choose ", " выберите ") }}<em>{{ ctx.text("Allow", "Разрешить") }}</em>.</li>
         </ol>
-        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
+        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for", "Включите уведомления для") }} {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
         <ol>
-{% if ctx.platform.windows %}            <li>Click <em>Start</em>, then <em>Settings</em>.</li>
-            <li>Go to <em>System &gt; Notification</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> <em>ON</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
-{% else %}            <li>Click <em aria-label="the Apple menu"></em> in the top left.</li>
-            <li>Click <em>System Settings…</em>.</li>
-            <li>Click <em>Notifications</em>.</li>
-            <li>Click <em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> to <em>Allow notifications</em>.</li>
+{% if ctx.platform.windows %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Start", "Пуск") }}</em>{{ ctx.text(", then ", ", затем ") }}<em>{{ ctx.text("Settings", "Настройки") }}</em>.</li>
+            <li>{{ ctx.text("Go to ", "Откройте ") }}<em>{{ ctx.text("System > Notification", "Система → Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em> <em>{{ ctx.text("ON", "ВКЛ") }}</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
+{% else %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em aria-label="{{ ctx.text("the Apple menu", "меню Apple") }}"></em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("System Settings…", "Системные настройки…") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em>{{ ctx.text(" to ", " и выберите ") }}<em>{{ ctx.text("Allow notifications", "Разрешить уведомления") }}</em>.</li>
 {% endif %}        </ol>
-{% elif ctx.platform.firefox && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for this website.</h2>
+{% elif ctx.platform.firefox && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for this website.", "Включите уведомления для этого сайта.") }}</h2>
         <ol>
-          <li>Click <em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em> in the top left.</li>
-          <li>Click <em>Settings…</em>.</li>
-          <li>Click <em>Privacy & Security</em> in the sidebar.</li>
-          <li>Scroll down to <em>Permissions</em>.</li>
-          <li>Click <em>Settings</em> next to <em>Notifications</em>.</li>
-          <li>Select <em>Allow</em> next to <em>{{ ctx.url("/") }}</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Settings…", "Настройки…") }}</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Privacy & Security", "Приватность и защита") }}</em>{{ ctx.text(" in the sidebar.", " в боковой панели.") }}</li>
+          <li>{{ ctx.text("Scroll down to ", "Прокрутите до раздела ") }}<em>{{ ctx.text("Permissions", "Разрешения") }}</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Settings", "Настройки") }}</em>{{ ctx.text(" next to ", " рядом с ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>.</li>
+          <li>{{ ctx.text("Select ", "Выберите ") }}<em>{{ ctx.text("Allow", "Разрешить") }}</em>{{ ctx.text(" next to ", " рядом с ") }}<em>{{ ctx.url("/") }}</em>.</li>
         </ol>
 
-        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
+        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for", "Включите уведомления для") }} {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
         <ol>
-{% if ctx.platform.windows %}            <li>Click <em>Start</em>, then <em>Settings</em>.</li>
-            <li>Go to <em>System &gt; Notification</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the toggle button").size(22)) }}</em> <em>ON</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
-{% else %}            <li>Click <em aria-label="the Apple menu"></em> in the top left.</li>
-            <li>Click <em>System Settings…</em>.</li>
-            <li>Click <em>Notifications</em>.</li>
-            <li>Click <em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> to <em>Allow notifications</em>.</li>
+{% if ctx.platform.windows %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Start", "Пуск") }}</em>{{ ctx.text(", then ", ", затем ") }}<em>{{ ctx.text("Settings", "Настройки") }}</em>.</li>
+            <li>{{ ctx.text("Go to ", "Откройте ") }}<em>{{ ctx.text("System > Notification", "Система → Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the toggle button", "переключатель")).size(22)) }}</em> <em>{{ ctx.text("ON", "ВКЛ") }}</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
+{% else %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em aria-label="{{ ctx.text("the Apple menu", "меню Apple") }}"></em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("System Settings…", "Системные настройки…") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em>{{ ctx.text(" to ", " и выберите ") }}<em>{{ ctx.text("Allow notifications", "Разрешить уведомления") }}</em>.</li>
 {% endif %}        </ol>
-{% elif ctx.platform.chrome && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for this website.</h2>
+{% elif ctx.platform.chrome && ctx.platform.desktop %}        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for this website.", "Включите уведомления для этого сайта.") }}</h2>
         <ol>
-          <li>Click the <em>{{ h::image_tag(ctx, "external/sliders.svg", h::attrs().alt("View site information").size(20)) }}</em> icon in the address bar.</li>
-          <li>Click <em>Site Settings</em>.</li>
-          <li>Ensure notifications are <em>Allowed</em>.</li>
+          <li>{{ ctx.text("Click the ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/sliders.svg", h::attrs().alt(ctx.text("View site information", "Сведения о сайте")).size(20)) }}</em>{{ ctx.text(" icon in the address bar.", " в адресной строке.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Site Settings", "Настройки сайта") }}</em>.</li>
+          <li>{{ ctx.text("Ensure notifications are ", "Убедитесь, что для уведомлений выбрано ") }}<em>{{ ctx.text("Allowed", "Разрешено") }}</em>.</li>
         </ol>
 
-        <h2 class="txt-normal txt-medium margin-block-start">Turn on notifications for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
+        <h2 class="txt-normal txt-medium margin-block-start">{{ ctx.text("Turn on notifications for", "Включите уведомления для") }} {{ h::capitalize(ctx.platform.browser.as_str()) }}.</h2>
         <ol>
-{% if ctx.platform.windows %}            <li>Click <em>Start</em>, then <em>Settings</em>.</li>
-            <li>Go to <em>System &gt; Notification</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> <em>ON</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
-{% else %}            <li>Click <em aria-label="the Apple menu"></em> in the top left.</li>
-            <li>Click <em>System Settings…</em>.</li>
-            <li>Click <em>Notifications</em>.</li>
-            <li>Click <em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
-            <li>Click <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> to <em>Allow notifications</em>.</li>
+{% if ctx.platform.windows %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Start", "Пуск") }}</em>{{ ctx.text(", then ", ", затем ") }}<em>{{ ctx.text("Settings", "Настройки") }}</em>.</li>
+            <li>{{ ctx.text("Go to ", "Откройте ") }}<em>{{ ctx.text("System > Notification", "Система → Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em> <em>{{ ctx.text("ON", "ВКЛ") }}</em> for {{ h::capitalize(ctx.platform.browser.as_str()) }}.</li>
+{% else %}            <li>{{ ctx.text("Click ", "Нажмите ") }}<em aria-label="{{ ctx.text("the Apple menu", "меню Apple") }}"></em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("System Settings…", "Системные настройки…") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>.</li>
+            <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em>{{ ctx.text(" to ", " и выберите ") }}<em>{{ ctx.text("Allow notifications", "Разрешить уведомления") }}</em>.</li>
 {% endif %}        </ol>
 {% elif ctx.platform.chrome && ctx.platform.android %}        <ol>
-          <li>Tap the <em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt("More options").size(16)) }}</em> menu button.</li>
-          <li>Tap <em>Settings</em>.</li>
-          <li>Tap <em>Notifications</em>.</li>
-          <li>Tap <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> to <em>Allow {{ h::capitalize(ctx.platform.browser.as_str()) }} notifications</em>.</li>
-          <li>Tap <em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt("the switch").size(22)) }}</em> next to <em>Web apps</em>.</li>
-          <li>Tap <em>{{ h::image_tag(ctx, "notification-bell-alert.svg", h::attrs().alt("the notification bell").size(16)) }}</em> and select <em>Allow</em>.</li>
+          <li>{{ ctx.text("Tap the ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "menu-dots-vertical.svg", h::attrs().alt(ctx.text("More options", "Дополнительные параметры")).size(16)) }}</em>{{ ctx.text(" menu button.", " для открытия меню.") }}</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Settings", "Настройки") }}</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em>{{ ctx.text(" to ", " и выберите ") }}<em>{{ ctx.text("Allow", "Разрешить уведомления") }} {{ h::capitalize(ctx.platform.browser.as_str()) }}{{ ctx.text(" notifications", "") }}</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "external/switch.svg", h::attrs().alt(ctx.text("the switch", "переключатель")).size(22)) }}</em>{{ ctx.text(" next to ", " рядом с ") }}<em>{{ ctx.text("Web apps", "Веб-приложения") }}</em>.</li>
+          <li>{{ ctx.text("Tap ", "Нажмите ") }}<em>{{ h::image_tag(ctx, "notification-bell-alert.svg", h::attrs().alt(ctx.text("the notification bell", "значок уведомлений")).size(16)) }}</em>{{ ctx.text(" and select ", " и выберите ") }}<em>{{ ctx.text("Allow", "Разрешить") }}</em>.</li>
         </ol>
 {% elif ctx.platform.safari && ctx.platform.desktop %}        <ol>
-          <li>Click <em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em> in the top left.</li>
-          <li>Click <em>Settings…</em>.</li>
-          <li>Click the <em>Websites</em> tab.</li>
-          <li>Click <em>Notifications</em> in the sidebar.</li>
-          <li>Click <em>{{ ctx.url("/") }}</em> in the list.</li>
-          <li>Select <em>Allow</em>.</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ h::capitalize(ctx.platform.browser.as_str()) }}</em>{{ ctx.text(" in the top left.", " в левом верхнем углу.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Settings…", "Настройки…") }}</em>.</li>
+          <li>{{ ctx.text("Click the ", "Нажмите ") }}<em>{{ ctx.text("Websites", "Веб-сайты") }}</em>{{ ctx.text(" tab.", " вкладку.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.text("Notifications", "Уведомления") }}</em>{{ ctx.text(" in the sidebar.", " в боковой панели.") }}</li>
+          <li>{{ ctx.text("Click ", "Нажмите ") }}<em>{{ ctx.url("/") }}</em>{{ ctx.text(" in the list.", " в списке.") }}</li>
+          <li>{{ ctx.text("Select ", "Выберите ") }}<em>{{ ctx.text("Allow", "Разрешить") }}</em>.</li>
         </ol>
-{% else %}        <p>Ensure notifications are enabled for <em>{{ ctx.url("/") }}</em> in your web browser settings.</p>
+{% else %}        <p>{{ ctx.text("Ensure notifications are enabled for", "Разрешите уведомления для") }} <em>{{ ctx.url("/") }}</em> {{ ctx.text("in your web browser settings.", "в настройках браузера.") }}</p>
 {% endif %}  </details>
 {% endif %}

@@ -21,7 +21,7 @@ pub struct New<'a> {
 
 impl Page for New<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Sign up".into())
+        Some(self.ctx.text("Sign up", "Регистрация").into())
     }
     fn body_class(&self) -> Option<&str> {
         Some("signup")
@@ -163,7 +163,7 @@ pub struct PushSubscriptionsIndex<'a> {
 
 impl Page for PushSubscriptionsIndex<'_> {
     fn page_title(&self) -> Option<String> {
-        Some("Push notification subscriptions".into())
+        Some(self.ctx.text("Push notification subscriptions", "Подписки на push-уведомления").into())
     }
 }
 

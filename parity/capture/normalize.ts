@@ -72,13 +72,15 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
   }
   const tag = node.tagName as string
   if (isForgeryToken(tag, node.attrs) || isUiPolishStylesheet(tag, node.attrs)) return
+  if (isLocaleControl(node, tag)) return
   const oldHomeLogo = options.referenceHomeLogo && tag === "a" && node.attrs.length === 4 &&
     attrValue(node, "id") === "app-logo" && attrValue(node, "href") === "https://once.com" &&
     attrValue(node, "target") === "_blank" && attrValue(node, "aria-label") === "Once software from 37signals home page"
   const sourceAttrs = oldHomeLogo ? [
     { name: "id", value: "app-logo" }, { name: "href", value: "/" }, { name: "aria-label", value: "Campfire home" },
-  ] : node.attrs
+  ] : node.attrs.filter((attr: any) => tag !== "html" || attr.name !== "lang" || !["en", "ru"].includes(attr.value))
   const attrs = sourceAttrs
+    .filter((attr: any) => attr.name !== "data-ru-label")
     .map((a: any) => relativeCopyLink(node.attrs, a))
     .sort((a: any, b: any) => a.name.localeCompare(b.name))
     .map((a: any) => formatAttr(tag, a.name, maskAttr(tag, a.name, a.value, node.attrs, options)))
@@ -93,6 +95,23 @@ function walk(node: any, depth: number, out: string[], options: NormalizeOptions
     for (const child of children) walk(child, depth + 1, out, options, childRaw)
   }
   if (!VOID.has(tag)) out.push(`${indent}</${tag}>`)
+}
+
+// skip only the intentionally diverged controls and the old sign-in lock icon
+function isLocaleControl(node: any, tag: string) {
+  if (tag === "details") {
+    return attrValue(node, "data-ui-language-picker") !== undefined || node.childNodes.some((child: any) =>
+      child.tagName === "div" && attrValue(child, "class") === "language-list-menu shadow")
+  }
+  if (tag === "button") return attrValue(node, "data-password-toggle") !== undefined
+  if (tag === "script") {
+    return attrValue(node, "type") === "module" && /^\/assets\/web_locale-[0-9a-f]{7,64}\.js$/.test(attrValue(node, "src") ?? "")
+  }
+  if (tag === "img" && /^\/assets\/password-[0-9a-f]{7,64}\.svg$/.test(attrValue(node, "src") ?? "") && node.parentNode?.tagName === "label") {
+    return node.parentNode.childNodes.some((child: any) => child.tagName === "input" &&
+      ["password", "user[password]"].includes(attrValue(child, "name") ?? "") && ["current-password", "new-password"].includes(attrValue(child, "autocomplete") ?? ""))
+  }
+  return false
 }
 
 function formatAttr(_tag: string, name: string, value: string): string {

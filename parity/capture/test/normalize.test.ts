@@ -2,6 +2,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { closeReferenceTransferForm, maskText, normalizeDocument } from "../normalize.ts"
 
+import { normalizeLocaleHeaders } from "../network.ts"
+
 const seedTime = Date.parse("2026-03-02T16:00:00Z")
 
 test("transfer comparison permits only the explicit closing tag on its empty PUT form", () => {
@@ -79,4 +81,34 @@ test("compares a message's copy link by its path", () => {
   assert.match(port, /data-copy-to-clipboard-url-value="\/rooms\/1\/@2"/)
   const invite = normalizeDocument(`<button title="Copy" data-copy-to-clipboard-content-value="http://a.test/join/x"></button>`)
   assert.match(invite, /content-value="http:\/\/a.test\/join\/x"/)
+})
+
+test("language UI masks keep the surrounding page and password field strict", () => {
+  const input = '<input name="password" type="password" autocomplete="current-password">'
+  const oldPicker = '<details><summary>Translate</summary><div class="language-list-menu shadow">English</div></details>'
+  const oldIcon = '<img src="/assets/password-abcd1234.svg" alt="">'
+  const picker = '<details data-ui-language-picker><summary>🇺🇸</summary><button>English</button><button>Русский</button></details>'
+  const toggle = '<button type="button" data-password-toggle>Show password</button>'
+  const asset = '<script type="module" src="/assets/web_locale-abcd1234.js"></script>'
+  const legacy = `<html><body>${oldPicker}<label>${input}${oldIcon}</label></body></html>`
+  const current = `<html lang="en"><head>${asset}</head><body>${picker}<label>${input}</label>${toggle}</body></html>`
+
+  assert.equal(normalizeDocument(legacy), normalizeDocument(current))
+  for (const changed of [
+    current.replace('lang="en"', 'lang="de"'),
+    current.replace('data-ui-language-picker', 'data-unrelated-popup'),
+    current.replace('data-password-toggle', 'data-unrelated-action'),
+    current.replace('web_locale-abcd1234', 'custom-abcd1234'),
+    current.replace('type="password"', 'type="text"'),
+    legacy.replace('autocomplete="current-password"', 'autocomplete="new-password"'),
+  ]) {
+    assert.notEqual(normalizeDocument(changed), normalizeDocument(current))
+  }
+})
+
+test("locale header mask keeps original media and encoding negotiation", () => {
+  assert.deepEqual(normalizeLocaleHeaders({ "content-language": "ru", vary: "Cookie, Accept, Accept-Language, Accept-Encoding" }),
+    { vary: "Accept, Accept-Encoding" })
+  const unowned = { "content-language": "de", vary: "Cookie" }
+  assert.equal(normalizeLocaleHeaders(unowned), unowned)
 })

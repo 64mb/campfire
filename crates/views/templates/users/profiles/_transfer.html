@@ -10,23 +10,23 @@
   <div class="flex flex-column gap">
 {% if !ctx.is_current_user(user.id) %}      <div class="flex align-center gap justify-center">
         {{ h::image_tag(ctx, "crown.svg", h::attrs().size(16).aria_hidden().class("flex-item-no-shrink colorize--black")) }}
-        <label for="session_transfer_url">Share to get them back into their account</label>
+        <label for="session_transfer_url">{{ ctx.text("Share to get them back into their account", "Отправьте ссылку, чтобы восстановить доступ к аккаунту") }}</label>
       </div>
-{% else %}      <label for="session_transfer_url" class="for-screen-reader">Use this link to login automatically on another device</label>
+{% else %}      <label for="session_transfer_url" class="for-screen-reader">{{ ctx.text("Use this link to login automatically on another device", "Используйте эту ссылку для автоматического входа на другом устройстве") }}</label>
 {% endif %}
     <input type="text" class="input" value="{{ url }}" id="session_transfer_url" readonly>
 
     <div class="flex align-center center gap">
       {% filter link_to_zoom_qr_code(url) %}
-        <span class="for-screen-reader">Show auto-login QR code</span>
+        <span class="for-screen-reader">{{ ctx.text("Show auto-login QR code", "Показать QR-код для входа") }}</span>
         {{ h::image_tag(ctx, "qr-code.svg", h::attrs().aria_hidden().size(20).class("colorize--black")) }}
 {% endfilter %}
       {% filter button_to_copy_to_clipboard(url) %}
-        <span class="for-screen-reader">Copy auto-login link</span>
+        <span class="for-screen-reader">{{ ctx.text("Copy auto-login link", "Скопировать ссылку для входа") }}</span>
         {{ h::image_tag(ctx, "copy-paste.svg", h::attrs().aria_hidden().size(20).class("flex-item-no-shrink colorize--black")) }}
 {% endfilter %}
-      {% filter web_share_session_button(url, "Your sign-in link", "This is your own private sign-in URL, DO NOT SHARE IT. Use it to sign-in on another device or if you get locked out.") %}
-        <span class="for-screen-reader">Share auto-login link</span>
+      {% filter web_share_session_button(url, ctx.text("Your sign-in link", "Ваша ссылка для входа"), ctx.text("This is your own private sign-in URL, DO NOT SHARE IT. Use it to sign-in on another device or if you get locked out.", "Это ваша личная ссылка для входа. Никому ее не передавайте. Используйте ее для входа на другом устройстве или для восстановления доступа.")) %}
+        <span class="for-screen-reader">{{ ctx.text("Share auto-login link", "Поделиться ссылкой для входа") }}</span>
         {{ h::image_tag(ctx, "share.svg", h::attrs().aria_hidden().size(20).class("flex-item-no-shrink colorize--black")) }}
 {% endfilter %}    </div>
   </div>

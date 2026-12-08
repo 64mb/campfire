@@ -1,43 +1,36 @@
-//! `TranslationsHelper`: the language popups beside form fields.
-
-use super::assets::image_tag;
-use super::html::{Html, Safe};
+use super::html::Html;
 use super::tag::{attrs, content_tag, content_tag_text};
-use super::translations_table::TRANSLATIONS;
-use crate::ViewContext;
+use crate::{Locale, ViewContext};
 
-/// `translations_for(key)`.
-pub fn translations_for(key: &str) -> Html {
-    let entries = TRANSLATIONS.iter().find(|(name, _)| *name == key).unwrap_or_else(|| panic!("unknown translation key {key}")).1;
-    let items: String = entries
-        .iter()
-        .map(|(language, translation)| {
-            format!(
-                "{}{}",
-                content_tag_text("dt", attrs(), language).0,
-                content_tag_text("dd", attrs().class("margin-none"), translation).0
-            )
+pub fn language_picker(ctx: &ViewContext) -> Html {
+    let language_label = ctx.text("Language", "Язык");
+    let flag = content_tag_text("span", attrs().class("language-picker__flag").aria_hidden(), ctx.text("🇺🇸", "🇷🇺"));
+    let label = content_tag_text("span", attrs().class("for-screen-reader"), ctx.text("Language: English", "Язык: русский"));
+    let summary = content_tag("summary", attrs().class("btn").attr("title", language_label), &format!("{}{}", flag.0, label.0));
+    let items = [(Locale::English, "🇺🇸 English"), (Locale::Russian, "🇷🇺 Русский")]
+        .into_iter()
+        .map(|(locale, label)| {
+            let mut button = attrs()
+                .class("language-picker__option")
+                .type_("button")
+                .attr("data-ui-language", locale.code())
+                .attr("lang", locale.code());
+            if locale == ctx.locale {
+                button = button.attr("aria-current", "true");
+            }
+            content_tag_text("button", button, label).0
         })
-        .collect();
-    content_tag("dl", attrs().class("language-list"), &items)
-}
-
-/// `translation_button(key)`.
-pub fn translation_button(ctx: &ViewContext, key: &str) -> Html {
-    let summary = content_tag(
-        "summary",
-        attrs().class("btn").tabindex(-1),
-        &format!(
-            "{}{}",
-            image_tag(ctx, "globe.svg", attrs().size(20).aria_hidden().class("color-icon")).0,
-            content_tag_text("span", attrs().class("for-screen-reader"), "Translate").0
-        ),
+        .collect::<String>();
+    let menu = content_tag(
+        "div",
+        attrs().class("language-list-menu language-picker__menu shadow").data("popup_target", "menu").attr("aria-label", language_label),
+        &items,
     );
-    let menu = content_tag("div", attrs().class("language-list-menu shadow").data("popup_target", "menu"), &translations_for(key).0);
     let details = attrs()
         .class("position-relative")
+        .attr("data-ui-language-picker", "")
         .data("controller", "popup")
         .data("action", "keydown.esc->popup#close toggle->popup#toggle click@document->popup#closeOnClickOutside")
         .data("popup_orientation_top_class", "popup-orientation-top");
-    Safe(content_tag("details", &details, &format!("{}{}", summary.0, menu.0)).0)
+    content_tag("details", &details, &format!("{}{}", summary.0, menu.0))
 }

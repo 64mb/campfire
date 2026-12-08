@@ -4,11 +4,11 @@
 {% block content %}<div class="panel center">
   <header>
     <h1 class="txt-x-large txt-tight-lines txt-align-center margin-none-block-start margin-block-end">
-      Upgrade to a supported web browser
+      {{ ctx.text("Upgrade to a supported web browser", "Обновите браузер до поддерживаемой версии") }}
     </h1>
     <div class="flex align-start gap">
-      {{ h::translation_button(ctx, "incompatible_browser_messsage") }}
-      <p class="margin-none-block-start">Campfire requires a modern web browser. Please use one of the browsers listed below and make sure auto-updates are enabled.</p>
+      {{ h::language_picker(ctx) }}
+      <p class="margin-none-block-start">{{ ctx.text("Campfire requires a modern web browser. Please use one of the browsers listed below and make sure auto-updates are enabled.", "Для Campfire нужен современный браузер. Используйте один из указанных ниже браузеров и включите автоматические обновления.") }}</p>
     </div>
   </header>
 

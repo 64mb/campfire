@@ -8,11 +8,11 @@
 {% if ctx.can_administer() %}    <div class="flex align-center gap flex-item-justify-end">
       {% filter link_to(h::routes::account_bots(), h::attrs().class("btn").style("view-transition-name: chat-bots")) %}
         {{ h::image_tag(ctx, "bot.svg", h::attrs().aria_hidden().size(20)) }}
-        <span class="for-screen-reader">Set up chat bots</span>
+        <span class="for-screen-reader">{{ ctx.text("Set up chat bots", "Настроить чат-ботов") }}</span>
 {% endfilter %}
       {% filter link_to(h::routes::edit_account_custom_styles(), h::attrs().class("btn").style("view-transition-name: custom-styles")) %}
         {{ h::image_tag(ctx, "art.svg", h::attrs().size(20).aria_hidden()) }}
-        <span class="for-screen-reader">Custom styles</span>
+        <span class="for-screen-reader">{{ ctx.text("Custom styles", "Стили оформления") }}</span>
 {% endfilter %}    </div>
 {% endif %}{% endblock %}
 {% block content %}<section class="panel txt-align-center flex flex-column gap" style="view-transition-name: account-settings">
@@ -21,32 +21,32 @@
         <label class="btn input--file">
           {{ h::image_tag(ctx, "camera.svg", h::attrs().aria_hidden().size(20)) }}
           {{ form.file_field("logo", h::attrs().class("input").accept("image/*").data("action", "upload-preview#previewImage change->form#submit")) }}
-          <span class="for-screen-reader">Upload logo</span>
+          <span class="for-screen-reader">{{ ctx.text("Upload logo", "Загрузить логотип") }}</span>
         </label>
 {% endfilter %}
 {% let form = h::form_with(self.account_action()).model("account").method("patch").data("controller", "form") %}      {% filter form_with(form) %}
         <label class="btn avatar input--file account-logo txt-xx-large">
           {{ h::image_tag(ctx, ctx.account.logo_url.as_str(), h::attrs().role("presentation").size(48).data("upload_preview_target", "image")) }}
           {{ form.file_field("logo", h::attrs().class("input").accept("image/*").data("action", "upload-preview#previewImage change->form#submit")) }}
-          <span class="for-screen-reader">Upload logo</span>
+          <span class="for-screen-reader">{{ ctx.text("Upload logo", "Загрузить логотип") }}</span>
         </label>
 {% endfilter %}
 {% if ctx.account.has_logo %}        {% filter button_to(ctx.account.logo_url.as_str(), h::attrs().method("delete").class("btn btn--negative txt-small avatar__delete-btn")) %}
           {{ h::image_tag(ctx, "minus.svg", h::attrs().aria_hidden().size(20)) }}
-          <span class="for-screen-reader">Delete logo</span>
+          <span class="for-screen-reader">{{ ctx.text("Delete logo", "Удалить логотип") }}</span>
 {% endfilter %}{% endif %}    </div>
 
 {% let form = h::form_with(self.account_action()).model("account").method("patch").data("controller", "form").class("flex flex-column gap") %}    {% filter form_with(form) %}
       <div class="flex align-center gap">
-        {{ h::translation_button(ctx, "account_name") }}
+        {{ h::language_picker(ctx) }}
 
         <label class="flex align-center gap flex-item-grow">
-          {{ form.text_field("name", Some(ctx.account.name.as_str()), h::attrs().class("input txt-large").autocomplete("off").placeholder("Name this account").autofocus().data("action", "keydown.enter->form#submit")) }}
+          {{ form.text_field("name", Some(ctx.account.name.as_str()), h::attrs().class("input txt-large").autocomplete("off").placeholder(ctx.text("Name this account", "Название аккаунта")).autofocus().data("action", "keydown.enter->form#submit")) }}
         </label>
 
         {% filter button(h::attrs().class("btn btn--reversed center").type_("submit")) %}
           {{ h::image_tag(ctx, "check.svg", h::attrs().aria_hidden().size(20)) }}
-          <span class="for-screen-reader">Save changes</span>
+          <span class="for-screen-reader">{{ ctx.text("Save changes", "Сохранить изменения") }}</span>
 {% endfilter %}      </div>
 {% endfilter %}
     <div class="margin-block-start pad-block pad-inline-double fill-shade border-radius">
@@ -63,7 +63,7 @@
                 data-action="change->form#submit">
           <span class="switch__btn round"></span>
           <span class="for-screen-reader">
-            Must be admin to create new rooms
+            {{ ctx.text("Must be admin to create new rooms", "Создавать комнаты могут только администраторы") }}
           </span>
         </label>
 
@@ -87,5 +87,5 @@
   </div>
 </section>
 {% endblock %}
-{% block footer %}  <div class="txt-align-center center margin-block-double txt-subtle">Campfire&trade; version {{ h::version_badge(ctx) }}</div>
+{% block footer %}  <div class="txt-align-center center margin-block-double txt-subtle">Campfire&trade; {{ ctx.text("version", "версия") }} {{ h::version_badge(ctx) }}</div>
 {% endblock %}

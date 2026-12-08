@@ -697,3 +697,44 @@
   background-color: var(--color-text);
   color: var(--color-bg);
 }
+
+[data-ui-language-picker] > summary,
+[data-password-toggle] {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  padding: 0;
+}
+
+.language-picker__flag {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.language-picker__menu {
+  min-inline-size: 8rem;
+  padding: 0.25rem;
+}
+
+.language-picker__option {
+  display: block;
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.language-picker__option:is(:hover, :focus-visible, [aria-current]) {
+  background: var(--color-bg);
+}
+
+[data-password-toggle].password-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}

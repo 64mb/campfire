@@ -40,7 +40,9 @@ export function isUiPolishStylesheet(tag: string, attrs: { name: string; value: 
 
 // only successful owned stylesheet loads are omitted, failed requests remain visible
 export function maskUiPolishNetwork(text: string): string {
-  return text.replace(/^GET \/assets\/z-ui-polish-(?:[0-9a-f]{7,64}|«override»)\.css → 200\n(?: {2}[^\n]*\n)*/gm, "")
+  return text
+    .replace(/^GET \/assets\/z-ui-polish-(?:[0-9a-f]{7,64}|«override»)\.css → 200\n(?: {2}[^\n]*\n)*/gm, "")
+    .replace(/^GET \/assets\/web_locale-(?:[0-9a-f]{7,64}|«override»)\.js → 200\n(?: {2}[^\n]*\n)*/gm, "")
 }
 
 // mirrors the intentional visual styling on the frozen reference without masking pixels
@@ -52,6 +54,25 @@ export function referenceUiPolishScript(css: string, reference: boolean): string
 function installReferenceUiPolish(css: string) {
   const timeFormatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short", hourCycle: "h23" })
   const dateTimeFormatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short", dateStyle: "short", hourCycle: "h23" })
+  const picker = `<summary class="btn" title="Language"><span class="language-picker__flag" aria-hidden="true">🇺🇸</span><span class="for-screen-reader">Language: English</span></summary><div class="language-list-menu language-picker__menu shadow" data-popup-target="menu" aria-label="Language"><button class="language-picker__option" type="button" data-ui-language="en" lang="en" aria-current="true">🇺🇸 English</button><button class="language-picker__option" type="button" data-ui-language="ru" lang="ru">🇷🇺 Русский</button></div>`
+  const alignLocaleControls = () => {
+    for (const details of document.querySelectorAll('details:not([data-ui-language-picker])')) {
+      if (!details.querySelector?.(":scope > .language-list-menu")) continue
+      details.setAttribute("data-ui-language-picker", "")
+      details.innerHTML = picker
+    }
+    const nav = document.querySelector("#nav:has(.room--current)")
+    if (nav?.querySelector && !nav.querySelector(":scope > [data-ui-language-picker]")) {
+      nav.insertAdjacentHTML("beforeend", `<details class="position-relative" data-ui-language-picker="" data-controller="popup" data-action="keydown.esc->popup#close toggle->popup#toggle click@document->popup#closeOnClickOutside" data-popup-orientation-top-class="popup-orientation-top">${picker}</details>`)
+    }
+    for (const input of document.querySelectorAll('input:is([name="password"], [name="user[password]"]):is([autocomplete="current-password"], [autocomplete="new-password"])')) {
+      const field = input.parentElement
+      const oldIcon = field?.querySelector(':scope > img[src^="/assets/password-"]')
+      if (!field || !oldIcon) continue
+      oldIcon.remove()
+      field.insertAdjacentHTML("afterend", '<button type="button" class="btn flex-item-no-shrink" data-password-toggle data-show-label="Show password" data-hide-label="Hide password" aria-label="Show password"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>')
+    }
+  }
   let reference: boolean | undefined
   const update = () => {
     if (!document.head) return
@@ -85,6 +106,7 @@ function installReferenceUiPolish(css: string) {
       logo.removeAttribute("target")
       logo.setAttribute("aria-label", "Campfire home")
     }
+    alignLocaleControls()
     const roomId = document.querySelector('meta[name="current-room-id"]')?.getAttribute("content")
     for (const room of document.querySelectorAll('[data-rooms-list-target~="room"]')) {
       const current = roomId && room.getAttribute("data-room-id") === roomId
