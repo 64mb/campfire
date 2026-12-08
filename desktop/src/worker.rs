@@ -23,7 +23,7 @@ pub enum Command {
     JoinVoice(u64),
     CheckUpdates,
     DownloadUpdate { package: crate::update::UpdatePackage, target: PathBuf },
-    Avatar { generation: u64, url: String },
+    Avatar { generation: u64, url: String, preview: bool },
 }
 
 pub enum Update {
@@ -116,12 +116,12 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
                 Command::JoinVoice(room) => Update::CallStarted(
                     signed_in(&api).map(|client| crate::voice::Call::start(client.clone(), room, notifications.clone())),
                 ),
-                Command::Avatar { generation, url } => {
+                Command::Avatar { generation, url, preview } => {
                     let client = api.clone();
                     let outbox = outbox.clone();
                     let notifications = notifications.clone();
                     thread::spawn(move || {
-                        let bitmap = signed_in(&client).and_then(|client| client.avatar(&url)).ok();
+                        let bitmap = signed_in(&client).and_then(|client| client.image(&url, preview)).ok();
                         if outbox.send(Update::Avatar { generation, url, bitmap }).is_ok() {
                             notifications.wake();
                         }

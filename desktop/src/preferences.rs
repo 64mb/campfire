@@ -12,8 +12,6 @@ pub struct Preferences {
     pub server: String,
     pub email: String,
     #[serde(deserialize_with = "optional_preference")]
-    pub auto_updates: bool,
-    #[serde(deserialize_with = "optional_preference")]
     pub dark: Option<bool>,
 }
 
@@ -63,7 +61,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.server, "https://chat.example.test");
-        assert!(!saved.auto_updates);
         assert_eq!(saved.dark, None);
     }
 
@@ -72,19 +69,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config/preferences.json");
         assert!(load_at(&path).is_err());
-        let mut preferences = Preferences {
-            server: "https://chat.example.test".into(),
-            email: "member@example.test".into(),
-            auto_updates: true,
-            dark: Some(true),
-        };
+        let mut preferences =
+            Preferences { server: "https://chat.example.test".into(), email: "member@example.test".into(), dark: Some(true) };
         preferences.save_at(&path).unwrap();
         preferences.email = "other@example.test".into();
         preferences.save_at(&path).unwrap();
         let loaded = load_at(&path).unwrap();
         assert_eq!(loaded.server, preferences.server);
         assert_eq!(loaded.email, preferences.email);
-        assert!(loaded.auto_updates);
         assert_eq!(loaded.dark, Some(true));
     }
 }

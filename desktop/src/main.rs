@@ -37,10 +37,7 @@ struct RoomHistory {
 
 #[derive(Default)]
 struct DesktopUpdates {
-    automatic: bool,
-    started: bool,
     busy: bool,
-    manual: bool,
     available: Option<update::UpdatePackage>,
     notice: Option<String>,
 }
@@ -135,7 +132,7 @@ impl Desktop {
             retry: None,
             download: None,
             call: None,
-            desktop_updates: DesktopUpdates { automatic: saved.auto_updates, ..DesktopUpdates::default() },
+            desktop_updates: DesktopUpdates::default(),
         }
     }
 
@@ -233,21 +230,37 @@ impl Desktop {
         if self.avatars.len() >= 160 {
             self.avatars.clear();
         }
-        let urls = self
-            .account
+        let account = self.account.iter().filter_map(|person| person.avatar_url.as_deref()).map(|url| (url, false));
+        let previews = self
+            .latest
             .iter()
-            .chain(self.members.iter().take(24))
+            .rev()
+            .chain(self.older.iter().rev())
+            .filter_map(|message| message.attachment.as_ref().filter(|file| file.has_image_preview()))
+            .take(36)
+            .map(|file| (file.url.as_str(), true));
+        let people = self
+            .members
+            .iter()
+            .take(24)
             .chain(self.latest.iter().rev().take(30).map(|message| &message.creator))
             .filter_map(|person| person.avatar_url.as_deref())
-            .filter(|url| !url.is_empty() && !self.avatars.contains_key(*url))
-            .map(str::to_owned)
+            .map(|url| (url, false));
+        let urls = account
+            .chain(previews)
+            .chain(people)
+            .filter(|(url, _)| !url.is_empty() && !self.avatars.contains_key(*url))
+            .map(|(url, preview)| (url.to_owned(), preview))
             .collect::<Vec<_>>();
-        for url in urls {
+        for (url, preview) in urls {
             if self.avatar_jobs >= 2 {
                 break;
             }
-            if self.avatars.insert(url.clone(), None).is_none() && self.enqueue(Command::Avatar { generation: self.generation, url }) {
-                self.avatar_jobs += 1;
+            if !self.avatars.contains_key(&url) {
+                self.avatars.insert(url.clone(), None);
+                if self.enqueue(Command::Avatar { generation: self.generation, url, preview }) {
+                    self.avatar_jobs += 1;
+                }
             }
         }
     }
@@ -309,13 +322,8 @@ impl Desktop {
                             self.server.clone_from(&server);
                             self.email.clone_from(&email);
                             self.account_email = email.clone();
-                            if let Err(error) = (preferences::Preferences {
-                                server,
-                                email,
-                                auto_updates: self.desktop_updates.automatic,
-                                dark: preferences::Preferences::load().dark,
-                            })
-                            .save()
+                            if let Err(error) =
+                                (preferences::Preferences { server, email, dark: preferences::Preferences::load().dark }).save()
                             {
                                 eprintln!("could not save Campfire preferences: {error}");
                             }
@@ -423,12 +431,11 @@ impl Desktop {
                     match result {
                         Ok(available) => {
                             self.desktop_updates.available = available;
-                            if self.desktop_updates.manual && self.desktop_updates.available.is_none() {
+                            if self.desktop_updates.available.is_none() {
                                 self.desktop_updates.notice = Some("No newer installer is available for this platform".into());
                             }
                         }
-                        Err(error) if self.desktop_updates.manual => self.desktop_updates.notice = Some(error),
-                        Err(_) => {}
+                        Err(error) => self.desktop_updates.notice = Some(error),
                     }
                 }
                 Update::Avatar { generation, url, bitmap } => {
@@ -527,9 +534,9 @@ impl Desktop {
                                 ui.sidebar_item(&mut navigation, Some(room.id), &room.name).icon(room_icon(room)).disabled(self.busy);
                                 if !direct && self.room == Some(room.id) {
                                     for member in &self.members {
-                                        ui.row().w_fill().px(24).gap(8).items_center().children(|ui| {
-                                            person_avatar(ui, member, &self.avatars, 16.0);
-                                            ui.text(&member.name).muted().text_sm().truncate();
+                                        ui.row().w_fill().pl(28).pr(8).py(3).gap(10).items_center().children(|ui| {
+                                            person_avatar(ui, member, &self.avatars, 20.0);
+                                            ui.text(&member.name).muted().truncate();
                                         });
                                     }
                                 }
@@ -620,10 +627,15 @@ impl Desktop {
                                 if !message.body.plain_text.is_empty() {
                                     ui.text(&message.body.plain_text);
                                 }
-                                if let Some(file) = &message.attachment
-                                    && ui.button(&file.filename).icon(IconName::Download).outline().disabled(locked).clicked()
-                                {
-                                    save = Some(file.clone());
+                                if let Some(file) = &message.attachment {
+                                    if file.has_image_preview()
+                                        && let Some(bitmap) = self.avatars.get(&file.url).and_then(Option::as_ref)
+                                    {
+                                        attachment_preview(ui, file, bitmap);
+                                    }
+                                    if ui.button(&file.filename).icon(IconName::Download).outline().disabled(locked).clicked() {
+                                        save = Some(file.clone());
+                                    }
                                 }
                             });
                         });
@@ -632,8 +644,11 @@ impl Desktop {
                 if load_older {
                     self.run(Command::Messages { room, before: self.before });
                 }
-                let draft = ui.text_input(&mut self.draft).placeholder("Message").multiline(3);
-                drop(if self.busy { draft.read_only() } else { draft });
+                let draft = ui.text_input(&mut self.draft).placeholder("Message");
+                let enter = (if self.busy { draft.read_only() } else { draft }).submitted();
+                if enter && !self.busy {
+                    self.submit(room);
+                }
                 ui.row().gap(8).children(|ui| {
                     if ui.button("Attach file").icon(IconName::Paperclip).disabled(locked).clicked() {
                         ui.show_file_dialog("upload", FileDialog::open_file());
@@ -676,9 +691,7 @@ impl Desktop {
 }
 
 impl Desktop {
-    fn check_updates(&mut self, manual: bool) {
-        self.desktop_updates.started = true;
-        self.desktop_updates.manual = manual;
+    fn check_updates(&mut self) {
         self.desktop_updates.notice = None;
         self.desktop_updates.busy = self.enqueue(Command::CheckUpdates);
     }
@@ -696,19 +709,9 @@ impl Desktop {
         {
             ui.show_file_dialog("desktop-update", FileDialog::save_file().file_name(&package.name));
         }
-        if ui.button("Check for updates").icon(IconName::Refresh).w_fill().ghost().small().disabled(self.desktop_updates.busy).clicked() {
-            self.check_updates(true);
-        }
-        if ui.checkbox(&mut self.desktop_updates.automatic, "Check on startup").changed() {
-            let mut saved = preferences::Preferences::load();
-            let previous = saved.auto_updates;
-            saved.auto_updates = self.desktop_updates.automatic;
-            if let Err(error) = saved.save() {
-                self.desktop_updates.automatic = previous;
-                self.desktop_updates.notice = Some(format!("Could not save update preferences: {error}"));
-            } else if self.desktop_updates.automatic && !self.desktop_updates.busy {
-                self.check_updates(true);
-            }
+        let mut check = false;
+        if ui.sidebar_item(&mut check, true, "Check for updates").icon(IconName::Refresh).disabled(self.desktop_updates.busy).changed() {
+            self.check_updates();
         }
         if let Some(notice) = &self.desktop_updates.notice {
             ui.text(notice).muted().text_sm();
@@ -813,9 +816,6 @@ impl App for Desktop {
         if self.signed_in {
             self.queue_avatars();
         }
-        if self.desktop_updates.automatic && !self.desktop_updates.started {
-            self.check_updates(false);
-        }
         if let Some([target]) = ui.file_dialog_result("desktop-update")
             && let Some(package) = &self.desktop_updates.available
         {
@@ -846,6 +846,15 @@ impl App for Desktop {
             ui.request_repaint_after(self.next_poll.saturating_duration_since(Instant::now()));
         }
     }
+}
+
+fn attachment_preview(ui: &mut Ui<'_>, file: &Attachment, bitmap: &Bitmap) {
+    let width = ui.available_width().clamp(64.0, 224.0);
+    ui.row().w(width).h(144).items_center().justify_center().rounded_md().bg_muted().children(|ui| {
+        let (w, h) = bitmap.size();
+        let scale = (width / w as f32).min(144.0 / h as f32);
+        ui.image(bitmap).size(w as f32 * scale, h as f32 * scale).alt(&file.filename);
+    });
 }
 
 fn person_avatar(ui: &mut Ui<'_>, person: &Creator, avatars: &std::collections::HashMap<String, Option<Bitmap>>, size: f32) {

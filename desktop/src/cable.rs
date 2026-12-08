@@ -230,5 +230,11 @@ mod tests {
         std::fs::write(&path, "old file").unwrap();
         receiver.download(&received.attachment.unwrap(), &path).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), std::fs::read(upload).unwrap());
+
+        let image = dir.path().join("campfire-fixture.png");
+        image::ImageBuffer::from_pixel(600, 300, image::Rgba([1u8, 2, 3, 255])).save(&image).unwrap();
+        let photo = sender.send(room, &uuid::Uuid::new_v4().to_string(), "", Some(&image)).unwrap().attachment.unwrap();
+        assert!(photo.has_image_preview());
+        assert_eq!(receiver.image(&photo.url, true).unwrap().size(), (480, 240));
     }
 }

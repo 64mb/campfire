@@ -64,6 +64,14 @@ pub struct Body {
 pub struct Attachment {
     pub filename: String,
     pub url: String,
+    #[serde(default)]
+    pub content_type: String,
+}
+
+impl Attachment {
+    pub fn has_image_preview(&self) -> bool {
+        matches!(self.content_type.as_str(), "image/png" | "image/jpeg" | "image/webp")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,23 +169,40 @@ impl Api {
         .map(|result| result.room.members)
     }
 
-    pub fn avatar(&self, value: &str) -> Result<cpui::Bitmap> {
+    pub fn image(&self, value: &str, preview: bool) -> Result<cpui::Bitmap> {
         use std::io::{Cursor, Read};
-        let url = safe_url(value, &self.origin)?;
-        let response = checked(self.client.get(url).timeout(Duration::from_secs(7)))?;
-        let mut bytes = Vec::new();
-        response.take(2 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "Could not read the avatar")?;
-        if bytes.len() > 2 * 1024 * 1024 {
-            return Err("Avatar is too large".into());
+        let mut url = safe_url(value, &self.origin)?;
+        let (byte_limit, dimension, thumbnail, alloc) =
+            if preview { (8 * 1024 * 1024, 4096, 480, 72 * 1024 * 1024) } else { (2 * 1024 * 1024, 512, 72, 8 * 1024 * 1024) };
+        for _ in 0..=4 {
+            let response = send(self.client.get(url.clone()).timeout(Duration::from_secs(7)))?;
+            if response.status().is_redirection() {
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or("Invalid image redirect")?;
+                let next = url.join(location).map_err(|_| "Invalid image redirect")?;
+                url = safe_url(next.as_str(), &self.origin)?;
+                continue;
+            }
+            check_status(response.status())?;
+            let mut bytes = Vec::new();
+            response.take(byte_limit + 1).read_to_end(&mut bytes).map_err(|_| "Could not read the image")?;
+            if bytes.len() as u64 > byte_limit {
+                return Err("Image preview is too large".into());
+            }
+            let mut decoder = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "Invalid image")?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(dimension);
+            limits.max_image_height = Some(dimension);
+            limits.max_alloc = Some(alloc);
+            decoder.limits(limits);
+            let decoded = decoder.decode().map_err(|_| "Unsupported image")?.thumbnail(thumbnail, thumbnail).into_rgba8();
+            return cpui::Bitmap::from_rgba(decoded.width(), decoded.height(), decoded.into_raw())
+                .ok_or_else(|| "Invalid image pixels".into());
         }
-        let mut decoder = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_| "Invalid avatar image")?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(512);
-        limits.max_image_height = Some(512);
-        limits.max_alloc = Some(8 * 1024 * 1024);
-        decoder.limits(limits);
-        let decoded = decoder.decode().map_err(|_| "Unsupported avatar image")?.thumbnail(72, 72).into_rgba8();
-        cpui::Bitmap::from_rgba(decoded.width(), decoded.height(), decoded.into_raw()).ok_or_else(|| "Invalid avatar pixels".into())
+        Err("Too many image redirects".into())
     }
 
     pub fn messages(&self, room: u64, before: Option<u64>) -> Result<Messages> {

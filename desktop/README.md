@@ -4,7 +4,7 @@ Native Rust and [CPUI](https://github.com/deeix-ai/cpui) client for Campfire. En
 
 The app remembers the server address and email after a successful sign-in. The desktop session stays in memory: closing the app discards it. Passwords and cookies are not written to disk.
 
-The app checks official GitHub releases for desktop updates. Choose **Download** to save the matching installer and verify its SHA-256 digest. Close Campfire and install the verified package to finish the update; the app never silently runs an installer.
+**Check for updates** checks official GitHub releases on demand. The desktop app does not contact GitHub for updates on startup. Choose **Download** to save the matching installer and verify its SHA-256 digest. Close Campfire and install the verified package to finish the update; the app never silently runs an installer.
 
 Use **Join voice** in a voice-enabled room. The microphone opens only after the WebRTC connection is established. Mute and leave controls are available during the call. Voice currently uses direct IPv4 UDP, without a TURN relay or acoustic echo cancellation. Use headphones to avoid echo.
 
