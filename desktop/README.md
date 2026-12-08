@@ -1,13 +1,19 @@
 # Campfire Desktop
 
-Native Rust and [CPUI](https://github.com/deeix-ai/cpui) client for `https://campfire.64mb.ru`. It uses the same JSON API as the Android app. The initial desktop client supports sign-in, room lists, recent messages and older pages, text messages, and attachment uploads and downloads. It refreshes recent messages every five seconds; native WebSocket subscriptions and voice calls are not implemented yet.
+Native Rust and [CPUI](https://github.com/deeix-ai/cpui) client for `https://campfire.64mb.ru`. It uses the same JSON API as the Android app. The client has sign-in, rooms, recent messages and older pages, text messages, and attachment uploads and downloads. Action Cable refreshes the active timeline on updates, with a periodic refresh as a fallback.
 
 The desktop session stays in memory. Closing the app discards it. Passwords and cookies are not written to disk by the client.
+
+Use **Join voice** in a voice-enabled room. The microphone opens only after the WebRTC connection is established. Mute and leave controls are available during the call. Voice currently uses direct IPv4 UDP, without a TURN relay or acoustic echo cancellation. Use headphones to avoid echo.
 
 ```sh
 cargo run --manifest-path desktop/Cargo.toml --locked
 cargo test --manifest-path desktop/Cargo.toml --locked
 ```
+
+Building voice requires a C toolchain and CMake. Linux also requires the ALSA development package (`libasound2-dev` on Debian or Ubuntu).
+
+With the Campfire server binary built (`cargo build -p campfire`), run `python3 desktop/smoke.py` from the repository root. It creates a disposable loopback installation, checks message delivery over Action Cable and attachment download, and verifies that two clients exchange synthetic Opus audio and leave the room. It does not record from the system microphone or touch production data.
 
 The **Desktop packages** workflow builds the app on all three platforms. Artifacts are unsigned by a publisher and are not notarized. The Linux packages are built on Ubuntu 24.04 and require glibc 2.39 or newer.
 

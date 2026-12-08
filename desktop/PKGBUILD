@@ -5,7 +5,7 @@ pkgdesc='Native desktop client for Campfire'
 arch=('x86_64')
 url='https://github.com/64mb/campfire'
 license=('MIT')
-depends=('glibc' 'gcc-libs' 'libx11' 'libxkbcommon')
+depends=('glibc' 'gcc-libs' 'libx11' 'libxkbcommon' 'alsa-lib')
 options=('!strip' '!debug')
 
 package() {

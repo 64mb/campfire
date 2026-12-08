@@ -14,7 +14,7 @@ install -Dm644 campfire.desktop "$stage/usr/share/applications/campfire-desktop.
 install -Dm644 ../web/src/favicon.svg "$stage/usr/share/icons/hicolor/scalable/apps/campfire-desktop.svg"
 install -Dm644 ../MIT-LICENSE "$stage/usr/share/doc/campfire-desktop/copyright"
 mkdir -p "$stage/DEBIAN"
-printf 'Package: campfire-desktop\nVersion: %s\nArchitecture: amd64\nMaintainer: Campfire contributors\nDepends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxkbcommon0\nDescription: Native desktop client for Campfire\n' "$version" > "$stage/DEBIAN/control"
+printf 'Package: campfire-desktop\nVersion: %s\nArchitecture: amd64\nMaintainer: Campfire contributors\nDepends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxkbcommon0, libasound2t64\nDescription: Native desktop client for Campfire\n' "$version" > "$stage/DEBIAN/control"
 dpkg-deb --root-owner-group --build "$stage" "$out/campfire-desktop_${version}_amd64.deb"
 
 docker run --rm -i -v "$PWD:/input:ro" -v "$PWD/..:/repo:ro" -v "$out:/out" \

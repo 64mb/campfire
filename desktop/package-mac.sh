@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 binary=target/release/campfire-desktop
 version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-lipo -verify_arch arm64 "$binary"
+lipo "$binary" -verify_arch arm64
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Campfire.app/Contents"
@@ -13,6 +13,7 @@ install -m755 "$binary" "$app/MacOS/Campfire"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string ru.mb64.campfire' \
   -c 'Add :CFBundleExecutable string Campfire' -c 'Add :CFBundleName string Campfire' \
   -c 'Add :CFBundlePackageType string APPL' -c "Add :CFBundleShortVersionString string $version" \
+  -c 'Add :NSMicrophoneUsageDescription string Campfire uses the microphone when you join a voice call.' \
   -c "Add :CFBundleVersion string $version" "$app/Info.plist"
 codesign --force --sign - "$stage/Campfire.app"
 ln -s /Applications "$stage/Applications"

@@ -1,13 +1,21 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod api;
+mod cable;
+mod voice;
 mod worker;
 
 use std::{
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender},
+    },
     time::{Duration, Instant},
 };
 
 use api::{Attachment, Message, Room, Rooms};
+use cable::Notifications;
 use cpui::{App, FileDialog, Options, Ui};
 use uuid::Uuid;
 use worker::{Command, Update};
@@ -17,6 +25,7 @@ type Draft = (String, Option<PathBuf>);
 struct Desktop {
     commands: Sender<Command>,
     updates: Receiver<Update>,
+    notifications: Arc<Notifications>,
     email: String,
     password: String,
     signed_in: bool,
@@ -34,14 +43,17 @@ struct Desktop {
     drafts: std::collections::HashMap<u64, Draft>,
     retry: Option<(u64, String, Option<PathBuf>, Uuid)>,
     download: Option<Attachment>,
+    call: Option<voice::Call>,
 }
 
 impl Desktop {
     fn new() -> Self {
-        let (commands, updates) = worker::start();
+        let notifications = Arc::new(Notifications::default());
+        let (commands, updates) = worker::start(notifications.clone());
         Self {
             commands,
             updates,
+            notifications,
             email: String::new(),
             password: String::new(),
             signed_in: false,
@@ -59,6 +71,7 @@ impl Desktop {
             drafts: Default::default(),
             retry: None,
             download: None,
+            call: None,
         }
     }
 
@@ -86,6 +99,7 @@ impl Desktop {
             }
         }
         self.room = room;
+        self.enqueue(Command::SelectRoom(room));
         self.latest.clear();
         self.older.clear();
         self.before = None;
@@ -98,6 +112,11 @@ impl Desktop {
 
     fn update_rooms(&mut self, data: Rooms) {
         self.rooms = data.rooms.into_iter().filter(|room| room.involvement.as_deref() != Some("invisible")).collect();
+        if let Some(call) = &self.call
+            && !self.rooms.iter().any(|room| room.id == call.room)
+        {
+            call.leave();
+        }
         if !self.rooms.iter().any(|room| Some(room.id) == self.room) {
             let next = data
                 .last_room_id
@@ -181,6 +200,13 @@ impl Desktop {
                     self.busy = false;
                     self.error = result.err();
                 }
+                Update::CallStarted(result) => {
+                    self.busy = false;
+                    match result {
+                        Ok(call) => self.call = Some(call),
+                        Err(error) => self.error = Some(error),
+                    }
+                }
             }
         }
     }
@@ -231,6 +257,7 @@ impl Desktop {
                     }
                 });
                 if ui.button("Sign out").disabled(self.busy || self.refreshing).clicked() {
+                    self.call = None;
                     self.run(Command::SignOut);
                 }
             });
@@ -246,8 +273,9 @@ impl Desktop {
                     ui.heading(&info.name);
                 }
                 let locked = self.busy || self.refreshing;
+                self.voice_controls(ui, room, locked);
                 let mut load_older = false;
-                ui.scroll().fill().gap(8).children(|ui| {
+                ui.scroll().fill().gap(8).stick_to_end().children(|ui| {
                     if self.before.is_some() && ui.button("Load older messages").disabled(locked).clicked() {
                         load_older = true;
                     }
@@ -302,13 +330,56 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    fn voice_controls(&mut self, ui: &mut Ui<'_>, room: u64, locked: bool) {
+        ui.row().gap(8).children(|ui| {
+            if let Some(call) = &self.call {
+                let status = call.status();
+                ui.text(if call.leaving() {
+                    "Leaving voice…"
+                } else if matches!(status, voice::CallStatus::Connected) {
+                    "In voice"
+                } else {
+                    "Connecting to voice…"
+                });
+                if call.room != room
+                    && let Some(room) = self.rooms.iter().find(|room| room.id == call.room)
+                {
+                    ui.text(&room.name).muted();
+                }
+                if ui
+                    .button(if call.muted() { "Unmute" } else { "Mute" })
+                    .disabled(call.leaving() || !matches!(status, voice::CallStatus::Connected))
+                    .clicked()
+                {
+                    call.toggle_mute();
+                }
+                if ui.button("Leave call").disabled(call.leaving()).clicked() {
+                    call.leave();
+                }
+            } else if ui.button("Join voice").disabled(locked).clicked() {
+                self.run(Command::JoinVoice(room));
+            }
+        });
+    }
+}
+
 impl App for Desktop {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.notifications.waker.get_or_init(|| ui.waker());
         self.receive();
+        if let Some(call) = &self.call
+            && let voice::CallStatus::Ended(error) = call.status()
+        {
+            self.call = None;
+            if error.is_some() {
+                self.error = error;
+            }
+        }
         if self.signed_in {
             self.chat(ui);
-            if !self.busy && !self.refreshing && self.next_poll <= Instant::now() {
-                self.next_poll = Instant::now() + Duration::from_secs(5);
+            if !self.busy && !self.refreshing && (self.notifications.take_invalidation() || self.next_poll <= Instant::now()) {
+                self.next_poll = Instant::now() + Duration::from_secs(30);
                 self.refreshing = self.enqueue(Command::Rooms);
                 if let Some(room) = self.room {
                     self.busy = self.enqueue(Command::Messages { room, before: None });
@@ -317,9 +388,7 @@ impl App for Desktop {
         } else {
             self.sign_in(ui);
         }
-        if self.busy || self.refreshing {
-            ui.request_repaint_after(Duration::from_millis(50));
-        } else if self.signed_in {
+        if self.signed_in && !self.busy && !self.refreshing {
             ui.request_repaint_after(self.next_poll.saturating_duration_since(Instant::now()));
         }
     }

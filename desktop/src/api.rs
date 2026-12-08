@@ -1,4 +1,4 @@
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 use reqwest::{
     StatusCode, Url,
@@ -8,7 +8,7 @@ use reqwest::{
 use serde::Deserialize;
 use serde_json::json;
 
-const ORIGIN: &str = "https://campfire.64mb.ru";
+pub const ORIGIN: &str = "https://campfire.64mb.ru";
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -56,36 +56,87 @@ pub struct Messages {
     pub before: Option<u64>,
 }
 
-pub struct Api(Client);
+#[derive(Clone)]
+pub struct Api {
+    client: Client,
+    jar: Arc<reqwest::cookie::Jar>,
+    origin: Arc<str>,
+}
+
+#[derive(Deserialize)]
+pub struct VoiceStatus {
+    pub available: bool,
+    pub enabled: bool,
+    #[cfg(test)]
+    pub participants: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub struct VoicePeer {
+    pub id: String,
+    pub sdp: String,
+    pub slot: usize,
+}
 
 impl Api {
     pub fn new() -> Result<Self> {
+        Self::at(ORIGIN, true)
+    }
+
+    #[cfg(test)]
+    pub fn loopback(origin: &str) -> Result<Self> {
+        let url = Url::parse(origin).map_err(|_| "Invalid fixture URL")?;
+        if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") || url.origin().ascii_serialization() != origin {
+            return Err("The voice fixture must use a loopback HTTP origin".into());
+        }
+        Self::at(origin, false)
+    }
+
+    fn at(origin: &str, https_only: bool) -> Result<Self> {
+        let jar = Arc::new(reqwest::cookie::Jar::default());
         Client::builder()
-            .cookie_store(true)
-            .https_only(true)
+            .cookie_provider(jar.clone())
+            .https_only(https_only)
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(30))
             .user_agent(concat!("CampfireDesktop/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map(Self)
+            .map(|client| Self { client, jar, origin: origin.into() })
             .map_err(|_| "Could not initialize the HTTPS client".into())
     }
 
+    pub fn session_cookie(&self) -> Option<reqwest::header::HeaderValue> {
+        use reqwest::cookie::CookieStore;
+        self.jar.cookies(&Url::parse(&format!("{}/cable", self.origin)).ok()?)
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    fn request(&self, method: reqwest::Method, path: &str) -> RequestBuilder {
+        self.client
+            .request(method, format!("{}{path}", self.origin))
+            .header("Origin", &*self.origin)
+            .header("Sec-Fetch-Site", "same-origin")
+    }
+
     pub fn sign_in(&self, email: &str, password: &str) -> Result<()> {
-        checked(self.0.post(format!("{ORIGIN}/api/v1/session")).json(&json!({"email_address": email, "password": password}))).map(|_| ())
+        checked(self.request(reqwest::Method::POST, "/api/v1/session").json(&json!({"email_address": email, "password": password})))
+            .map(|_| ())
     }
 
     pub fn sign_out(&self) -> Result<()> {
-        checked(self.0.delete(format!("{ORIGIN}/api/v1/session"))).map(|_| ())
+        checked(self.request(reqwest::Method::DELETE, "/api/v1/session")).map(|_| ())
     }
 
     pub fn rooms(&self) -> Result<Rooms> {
-        decode(self.0.get(format!("{ORIGIN}/api/v1/rooms")))
+        decode(self.request(reqwest::Method::GET, "/api/v1/rooms"))
     }
 
     pub fn messages(&self, room: u64, before: Option<u64>) -> Result<Messages> {
-        let mut req = self.0.get(format!("{ORIGIN}/api/v1/rooms/{room}/messages"));
+        let mut req = self.request(reqwest::Method::GET, &format!("/api/v1/rooms/{room}/messages"));
         if let Some(before) = before {
             req = req.query(&[("before", before)]);
         }
@@ -93,7 +144,7 @@ impl Api {
     }
 
     pub fn send(&self, room: u64, id: &str, body: &str, file: Option<&Path>) -> Result<Message> {
-        let req = self.0.post(format!("{ORIGIN}/api/v1/rooms/{room}/messages"));
+        let req = self.request(reqwest::Method::POST, &format!("/api/v1/rooms/{room}/messages"));
         let req = if let Some(file) = file {
             let form = multipart::Form::new()
                 .text("body", body.to_owned())
@@ -107,10 +158,28 @@ impl Api {
         decode(req)
     }
 
+    pub fn voice_status(&self, room: u64) -> Result<VoiceStatus> {
+        decode(self.request(reqwest::Method::GET, &format!("/rooms/{room}/voice")).timeout(Duration::from_secs(5)))
+    }
+
+    pub fn join_voice(&self, room: u64, sdp: String) -> Result<VoicePeer> {
+        decode(
+            self.request(reqwest::Method::POST, &format!("/rooms/{room}/voice/join"))
+                .timeout(Duration::from_secs(8))
+                .json(&json!({"sdp":sdp})),
+        )
+    }
+
+    pub fn leave_voice(&self, room: u64, peer: &str) -> Result<()> {
+        let peer = uuid::Uuid::parse_str(peer).map_err(|_| "Campfire returned an invalid voice peer ID")?;
+        checked(self.request(reqwest::Method::DELETE, &format!("/rooms/{room}/voice/peers/{peer}")).timeout(Duration::from_secs(5)))
+            .map(|_| ())
+    }
+
     pub fn download(&self, attachment: &Attachment, target: &Path) -> Result<()> {
-        let mut url = safe_url(&attachment.url)?;
+        let mut url = safe_url(&attachment.url, &self.origin)?;
         for _ in 0..=5 {
-            let mut response = send(self.0.get(url.clone()))?;
+            let mut response = send(self.client.get(url.clone()))?;
             if response.status().is_redirection() {
                 let location = response
                     .headers()
@@ -118,7 +187,7 @@ impl Api {
                     .and_then(|value| value.to_str().ok())
                     .ok_or("Invalid attachment redirect")?;
                 let next = url.join(location).map_err(|_| "Invalid attachment redirect")?;
-                url = safe_url(next.as_str())?;
+                url = safe_url(next.as_str(), &self.origin)?;
                 continue;
             }
             check_status(response.status())?;
@@ -132,20 +201,16 @@ impl Api {
     }
 }
 
-fn safe_url(value: &str) -> Result<Url> {
+fn safe_url(value: &str, origin: &str) -> Result<Url> {
     let url = Url::parse(value).map_err(|_| "Invalid attachment URL")?;
-    if url.origin().ascii_serialization() != ORIGIN || !url.username().is_empty() || url.password().is_some() {
+    if url.origin().ascii_serialization() != origin || !url.username().is_empty() || url.password().is_some() {
         return Err("Campfire refused to download a file from another origin".into());
     }
     Ok(url)
 }
 
 fn send(request: RequestBuilder) -> Result<Response> {
-    request
-        .header("Origin", ORIGIN)
-        .header("Sec-Fetch-Site", "same-origin")
-        .send()
-        .map_err(|_| "Could not reach the Campfire server".into())
+    request.send().map_err(|_| "Could not reach the Campfire server".into())
 }
 
 fn checked(request: RequestBuilder) -> Result<Response> {
@@ -168,19 +233,33 @@ fn check_status(status: StatusCode) -> Result<()> {
 }
 
 #[cfg(test)]
+pub fn fixture() -> (u64, [Api; 2]) {
+    let read = |key| std::env::var(key).unwrap_or_else(|_| panic!("missing {key}"));
+    let origin = read("CAMPFIRE_FIXTURE_ORIGIN");
+    let room = read("CAMPFIRE_FIXTURE_ROOM").parse().unwrap();
+    let password = read("CAMPFIRE_FIXTURE_PASSWORD");
+    let apis = ["CAMPFIRE_FIXTURE_FIRST_EMAIL", "CAMPFIRE_FIXTURE_SECOND_EMAIL"].map(|key| {
+        let api = Api::loopback(&origin).unwrap();
+        api.sign_in(&read(key), &password).unwrap();
+        api
+    });
+    (room, apis)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn attachments_must_use_the_server_origin() {
-        assert!(safe_url("https://campfire.64mb.ru/rails/file").is_ok());
+        assert!(safe_url("https://campfire.64mb.ru/rails/file", ORIGIN).is_ok());
         for url in [
             "https://campfire.64mb.ru.example.com/file",
             "http://campfire.64mb.ru/file",
             "https://user@campfire.64mb.ru/file",
             "file:///tmp/file",
         ] {
-            assert!(safe_url(url).is_err(), "accepted {url}");
+            assert!(safe_url(url, ORIGIN).is_err(), "accepted {url}");
         }
     }
 }
