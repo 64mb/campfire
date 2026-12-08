@@ -184,7 +184,8 @@ pub(super) fn message_json(
         .map(|boost| presenter.boost_json(boost, message, base_url))
         .collect::<campfire_db::Result<Vec<_>>>()?;
     value["boosts"] = json!(boosts);
-    value["edited"] = json!(message.updated_at != message.created_at);
+    // creating messages, processing attachments and adding boosts can all touch [message.updated_at]
+    value["edited"] = json!(message.body(conn)?.is_some_and(|body| body.updated_at != body.created_at));
     let blob = campfire_storage::Blob::attached(conn, "Message", message.id, "attachment").map_err(crate::active_storage::storage_error)?;
     value["attachment"] = match blob {
         Some(blob) => {
@@ -378,6 +379,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_body_changes_mark_messages_as_edited() {
+        let app = TestApp::boot_fixtures().await;
+        let mut client = app.david();
+        let path = format!("/api/v1/rooms/{ALL_TALK}/messages");
+        let created = client
+            .write(Req::new(Method::POST, &path).form(&[("body", "Original body"), ("client_message_id", "edited-regression")]))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+        assert_eq!(created.json()["edited"], false);
+        let id = created.json()["id"].as_i64().unwrap();
+
+        app.db().write(move |tx| campfire_db::Boost::create(tx, id, DAVID, "👍")).await.unwrap();
+        let boosted = client.get(&path).await;
+        assert_eq!(boosted.status, StatusCode::OK, "{}", boosted.text());
+        let boosted_json = boosted.json();
+        let message = boosted_json["messages"].as_array().unwrap().iter().find(|message| message["id"] == id).unwrap();
+        assert_eq!(message["edited"], false);
+        assert_eq!(message["boosts"][0]["content"], "👍");
+
+        let updated = client
+            .write(Req::new(Method::PATCH, &campfire_routes::room_message(ALL_TALK, id)).form(&[("message[body]", "Updated body")]))
+            .await;
+        assert!(updated.status.is_success() || updated.status.is_redirection(), "{}", updated.text());
+        let listed = client.get(&path).await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.text());
+        let listed_json = listed.json();
+        let message = listed_json["messages"].as_array().unwrap().iter().find(|message| message["id"] == id).unwrap();
+        assert_eq!(message["body"]["plain_text"], "Updated body");
+        assert_eq!(message["edited"], true);
+    }
+
+    #[tokio::test]
     async fn serializes_messages_and_scopes_idempotency() {
         let app = TestApp::boot_fixtures().await;
         let mut client = app.david();
@@ -415,6 +448,7 @@ mod tests {
             )
             .await;
         assert_eq!(upload.status, StatusCode::CREATED, "{}", upload.text());
+        assert_eq!(upload.json()["edited"], false);
         assert_eq!(upload.json()["attachment"]["filename"], "note.txt");
         assert_eq!(upload.json()["attachment"]["byte_size"], 19);
         assert!(upload.json()["attachment"]["url"].as_str().unwrap().starts_with("http://campfire.test/rails/active_storage/"));
