@@ -136,6 +136,22 @@ impl Api {
         self.jar.cookies(&Url::parse(&format!("{}/cable", self.origin)).ok()?)
     }
 
+    pub fn session_token(&self) -> Option<String> {
+        let cookies = self.session_cookie()?;
+        let token = cookies.to_str().ok()?.split(';').find_map(|cookie| cookie.trim().strip_prefix("session_token="))?;
+        valid_session_token(token).then(|| token.to_owned())
+    }
+
+    pub fn restore_session(&self, token: &str) -> Result<Creator> {
+        if !valid_session_token(token) {
+            return Err("The remembered session token is invalid".into());
+        }
+        let origin = Url::parse(&self.origin).map_err(|_| "Invalid Campfire origin")?;
+        let secure = if origin.scheme() == "https" { "; Secure" } else { "" };
+        self.jar.add_cookie_str(&format!("session_token={token}; Path=/; HttpOnly{secure}"), &origin);
+        decode::<Session>(self.request(reqwest::Method::GET, "/api/v1/me")).map(|session| session.user)
+    }
+
     pub fn origin(&self) -> &str {
         &self.origin
     }
@@ -271,6 +287,12 @@ impl Api {
     }
 }
 
+fn valid_session_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 2048
+        && token.bytes().all(|byte| matches!(byte, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+}
+
 pub fn server_origin(value: &str) -> Result<String> {
     let url = Url::parse(value.trim()).map_err(|_| "Enter an HTTPS server URL, such as https://chat.example.com")?;
     if url.scheme() != "https"
@@ -349,6 +371,26 @@ mod tests {
             "https://chat.example.test/#a",
         ] {
             assert!(server_origin(url).is_err(), "accepted {url}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a loopback Campfire backend with test users"]
+    fn saved_cookie_restores_a_new_client_and_signout_revokes_it() {
+        let (_, [client, _]) = fixture();
+        let token = client.session_token().unwrap();
+        let restarted = Api::loopback(client.origin()).unwrap();
+        assert_eq!(restarted.restore_session(&token).unwrap().name, "administrator");
+        restarted.sign_out().unwrap();
+        let expired = Api::loopback(client.origin()).unwrap();
+        assert_eq!(expired.restore_session(&token).unwrap_err(), UNAUTHORIZED);
+    }
+
+    #[test]
+    fn session_cookie_rejects_header_delimiters() {
+        assert!(valid_session_token("signed%2Fvalue--0123"));
+        for invalid in ["", "cookie; Path=/", "cookie\r\nAuthorization: value", "cookie,other", "cookie\"quoted"] {
+            assert!(!valid_session_token(invalid));
         }
     }
 

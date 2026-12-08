@@ -3,6 +3,7 @@
 mod api;
 mod cable;
 mod preferences;
+mod session_store;
 mod update;
 mod voice;
 mod worker;
@@ -57,6 +58,8 @@ struct Desktop {
     avatar_jobs: usize,
     generation: u64,
     password: String,
+    remember_session: bool,
+    restore_pending: bool,
     signed_in: bool,
     busy: bool,
     refreshing: bool,
@@ -106,6 +109,8 @@ impl Desktop {
             avatar_jobs: 0,
             generation: 0,
             password: String::new(),
+            remember_session: saved.remember_session,
+            restore_pending: saved.remember_session,
             signed_in: false,
             busy: false,
             refreshing: false,
@@ -316,21 +321,39 @@ impl Desktop {
                 Update::SignedIn { email, result } => {
                     self.busy = false;
                     match result {
-                        Ok((server, account, rooms)) => {
+                        Ok(worker::SignIn { origin: server, account, rooms, remembered, mut warning }) => {
                             self.signed_in = true;
+                            self.remember_session = remembered;
                             self.account = Some(account);
                             self.server.clone_from(&server);
                             self.email.clone_from(&email);
                             self.account_email = email.clone();
-                            if let Err(error) =
-                                (preferences::Preferences { server, email, dark: preferences::Preferences::load().dark }).save()
+                            if let Err(error) = (preferences::Preferences {
+                                server,
+                                email,
+                                dark: preferences::Preferences::load().dark,
+                                remember_session: remembered,
+                            })
+                            .save()
                             {
-                                eprintln!("could not save Campfire preferences: {error}");
+                                if remembered {
+                                    self.remember_session = false;
+                                    self.enqueue(Command::ForgetRemembered);
+                                }
+                                warning = Some(format!("Could not save your sign-in settings: {error}"));
                             }
                             self.update_rooms(rooms);
+                            self.error = warning;
                         }
                         Err(error) => self.error = Some(error),
                     }
+                }
+                Update::SessionMissing => {
+                    self.busy = false;
+                    self.remember_session = false;
+                    let mut saved = preferences::Preferences::load();
+                    saved.remember_session = false;
+                    let _ = saved.save();
                 }
                 Update::SignedOut(result) => {
                     self.busy = false;
@@ -339,8 +362,10 @@ impl Desktop {
                     self.email.clear();
                     self.save_login_at = None;
                     self.login_fields_dirty = false;
+                    self.remember_session = false;
                     let mut saved = preferences::Preferences::load();
                     saved.email.clear();
+                    saved.remember_session = false;
                     let cleanup = saved.save().err().map(|error| format!("Could not clear the remembered email: {error}"));
                     self.rooms.clear();
                     self.open_room(None);
@@ -482,22 +507,46 @@ impl Desktop {
                 theme_button(ui);
             });
             ui.text("Server URL");
-            let server_changed = ui.text_input(&mut self.server).icon(IconName::Globe).placeholder("https://chat.example.com").changed();
+            let server_changed = ui
+                .text_input(&mut self.server)
+                .icon(IconName::Globe)
+                .placeholder("https://chat.example.com")
+                .when(self.busy, |input| input.read_only())
+                .changed();
             ui.text("Email");
-            let email_changed = ui.text_input(&mut self.email).icon(IconName::Mail).placeholder("you@example.com").changed();
+            let email_changed = ui
+                .text_input(&mut self.email)
+                .icon(IconName::Mail)
+                .placeholder("you@example.com")
+                .when(self.busy, |input| input.read_only())
+                .changed();
             if server_changed || email_changed {
+                self.remember_session = false;
                 self.login_fields_dirty = true;
                 self.close_after_save_error = false;
                 self.save_login_at = Some(Instant::now() + Duration::from_millis(300));
                 ui.request_repaint_after(Duration::from_millis(300));
             }
             ui.text("Password");
-            let enter = ui.text_input(&mut self.password).icon(IconName::Lock).placeholder("Password").password().revealable().submitted();
+            let enter = ui
+                .text_input(&mut self.password)
+                .icon(IconName::Lock)
+                .placeholder("Password")
+                .password()
+                .revealable()
+                .when(self.busy, |input| input.read_only())
+                .submitted();
+            ui.checkbox(&mut self.remember_session, "Stay signed in").disabled(self.busy);
             let ready = !self.busy && !self.server.trim().is_empty() && !self.email.trim().is_empty() && !self.password.is_empty();
             let clicked = ui.button("Sign in").icon(IconName::LogIn).primary().w_fill().loading(self.busy).disabled(!ready).clicked();
             if ready && (clicked || enter) {
                 let password = std::mem::take(&mut self.password);
-                self.run(Command::SignIn { server: self.server.trim().to_owned(), email: self.email.trim().to_owned(), password });
+                self.run(Command::SignIn {
+                    server: self.server.trim().to_owned(),
+                    email: self.email.trim().to_owned(),
+                    password,
+                    remember: self.remember_session,
+                });
             }
             if let Some(error) = &self.error {
                 ui.text(error);
@@ -754,12 +803,17 @@ impl Desktop {
             return true;
         }
         let mut saved = preferences::Preferences::load();
+        let old_server = saved.server.clone();
+        let old_email = saved.email.clone();
         if self.server.trim().is_empty() {
             saved.server.clear();
         } else if let Ok(origin) = api::server_origin(&self.server) {
             saved.server = origin;
         }
         saved.email = self.email.trim().to_owned();
+        if saved.server != old_server || saved.email != old_email {
+            saved.remember_session = false;
+        }
         match saved.save() {
             Ok(()) => {
                 self.login_fields_dirty = false;
@@ -790,6 +844,9 @@ impl App for Desktop {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.notifications.waker.get_or_init(|| ui.waker());
         self.receive();
+        if std::mem::take(&mut self.restore_pending) && !self.server.is_empty() && !self.email.is_empty() {
+            self.run(Command::RestoreSession { server: self.server.clone(), email: self.email.clone() });
+        }
         if let Some(deadline) = self.save_login_at {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {

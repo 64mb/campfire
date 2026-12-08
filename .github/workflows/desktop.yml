@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - if: matrix.target == 'linux-x86_64'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libasound2-dev cmake pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libasound2-dev libdbus-1-dev cmake pkg-config
       - run: cargo test --locked
       - run: cargo build --locked --release
       - if: matrix.target == 'macos-arm64'

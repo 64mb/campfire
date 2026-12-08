@@ -12,6 +12,8 @@ pub struct Preferences {
     pub server: String,
     pub email: String,
     #[serde(deserialize_with = "optional_preference")]
+    pub remember_session: bool,
+    #[serde(deserialize_with = "optional_preference")]
     pub dark: Option<bool>,
 }
 
@@ -69,8 +71,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config/preferences.json");
         assert!(load_at(&path).is_err());
-        let mut preferences =
-            Preferences { server: "https://chat.example.test".into(), email: "member@example.test".into(), dark: Some(true) };
+        let mut preferences = Preferences {
+            server: "https://chat.example.test".into(),
+            email: "member@example.test".into(),
+            dark: Some(true),
+            remember_session: true,
+        };
         preferences.save_at(&path).unwrap();
         preferences.email = "other@example.test".into();
         preferences.save_at(&path).unwrap();
@@ -78,5 +84,6 @@ mod tests {
         assert_eq!(loaded.server, preferences.server);
         assert_eq!(loaded.email, preferences.email);
         assert_eq!(loaded.dark, Some(true));
+        assert!(loaded.remember_session);
     }
 }
