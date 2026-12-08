@@ -12,11 +12,14 @@
   --edge: var(--border);
   --ink: var(--foreground);
   --subtle: var(--muted-foreground);
-  --ember: var(--foreground);
+  --primary: #82c9bf;
+  --primary-foreground: #102a27;
+  --highlight: #91d4cb;
+  --ring: #72b8ae;
 }
 
 body { margin: 0; background: var(--canvas); color: var(--ink); }
-a { color: var(--ember); }
+a { color: var(--highlight); }
 .startup, .auth { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; }
 .auth-card { width: min(100%, 400px); padding: 1.5rem; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); }
 .auth-card h1 { font-size: 1.55rem; margin-block: 1rem; }
@@ -36,7 +39,7 @@ a { color: var(--ember); }
 .sidebar .room-link { justify-content: flex-start; width: 100%; min-width: 0; color: var(--subtle); }
 .sidebar .room-link:hover { color: var(--ink); }
 .room-link .room-name { overflow: hidden; text-overflow: ellipsis; }
-.sidebar .room-link[aria-current] { color: var(--ink); background: var(--raised); }
+.sidebar .room-link[aria-current] { color: var(--highlight); background: var(--raised); }
 .chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .chat-head { padding: .5rem 1rem; min-height: 58px; border-bottom: 1px solid var(--edge); }
 .chat-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -102,7 +105,7 @@ a { color: var(--ember); }
 .boosts { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .3rem; }
 .boosts span, .settings-form textarea { border: 1px solid var(--edge); border-radius: 7px; padding: .2rem .4rem; }
 @media (hover: none) { .message .message-actions { opacity: 1; } }
-.room-link .unread-dot { flex: none; width: .45rem; height: .45rem; margin-inline-start: auto; border-radius: 50%; background: var(--ember); }
+.room-link .unread-dot { flex: none; width: .45rem; height: .45rem; margin-inline-start: auto; border-radius: 50%; background: var(--highlight); }
 
 .brand-mark { width: 29px; height: 29px; border-radius: 7px; object-fit: cover; flex: none; }
 .avatar::after { display: none; }
@@ -116,9 +119,9 @@ a { color: var(--ember); }
   --lexxy-color-canvas: var(--panel);
   --lexxy-color-text: var(--ink);
   --lexxy-color-text-subtle: var(--subtle);
-  --lexxy-color-link: var(--ember);
+  --lexxy-color-link: var(--highlight);
   --lexxy-color-selected: var(--raised);
-  --lexxy-color-focus-ring-color: var(--ember);
+  --lexxy-color-focus-ring-color: var(--highlight);
   --lexxy-color-code-bg: var(--panel);
 }
 .message-content .lexxy-content { --lexxy-content-margin: .5rem; }
@@ -149,8 +152,8 @@ a { color: var(--ember); }
 .brand-symbol {
   display: grid;
   place-items: center;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--foreground);
+  color: var(--background);
 }
 .brand-symbol .ui-icon { width: 19px; height: 19px; }
 .sidebar footer { border-top: 1px solid var(--edge); padding-top: .75rem; }
