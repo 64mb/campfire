@@ -57,3 +57,18 @@ All 16 and 17 eligible web-to-Android markers matched in the two loss runs. The
 60 ms limit only affects frames held behind an upstream gap. Android's low-latency
 output shortened the mixer track buffer on this device but caused excessive receiver queue
 growth in the synthetic tests. Android playback defaults were retained.
+
+## Faster NetEq acceleration on the same Xiaomi
+
+A direct LAN run used baseline → `voiceFastJitterCatchup=true` → baseline. Each run matched all
+16 eligible tone pulses in each direction and observed a 4–5 ms transport RTT.
+
+| Configuration | Web → Android median | Android → web median | Android jitter buffer |
+| --- | ---: | ---: | ---: |
+| Baseline 1 | 141 ms | 93 ms | 78 ms |
+| Faster NetEq acceleration | 137 ms | 92 ms | 93 ms |
+| Baseline 2 | 115 ms | 113 ms | 61 ms |
+
+The faster setting did not show a consistent latency improvement compared with the spread across
+baseline runs, so it remains off by default. These synthetic tests bypass normal microphone
+processing and do not measure acoustic echo, noise reduction, or TURN performance.
