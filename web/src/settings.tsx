@@ -134,16 +134,16 @@ export function Settings(props: {
       </div>
       <Show when={tab() === "notifications"}><NotificationSettings text={t} vapidPublicKey={props.vapidPublicKey} /></Show>
       <Show when={tab() === "profile" && profile()}>{person => <form class="settings-form" onSubmit={event => update(event, "/profile")}>
-        <label>{t("Name", "Имя")}<Input name="user[name]" defaultValue={person().user.name} required /></label>
-        <label>{t("Email", "Почта")}<Input name="user[email_address]" type="email" defaultValue={person().user.email_address} required /></label>
-        <label>{t("New password", "Новый пароль")}<span class="password">
+        <label><span class="flex items-center gap-2"><Icon name="user" size="compact" />{t("Name", "Имя")}</span><Input name="user[name]" defaultValue={person().user.name} required /></label>
+        <label><span class="flex items-center gap-2"><Icon name="mail" size="compact" />{t("Email", "Почта")}</span><Input name="user[email_address]" type="email" defaultValue={person().user.email_address} required /></label>
+        <label><span class="flex items-center gap-2"><Icon name="lock" size="compact" />{t("New password", "Новый пароль")}</span><span class="password">
           <Input name="user[password]" autocomplete="new-password" type={showPassword() ? "text" : "password"} />
           <Button type="button" variant="ghost" size="icon" aria-label={showPassword() ? t("Hide password", "Скрыть пароль") : t("Show password", "Показать пароль")} aria-pressed={showPassword() ? "true" : "false"} onClick={() => setShowPassword(previous => !previous)}>
             <Icon name={showPassword() ? "eyeOff" : "eye"} />
           </Button>
         </span></label>
-        <label>{t("Bio", "О себе")}<textarea name="user[bio]" rows={2}>{person().user.bio ?? ""}</textarea></label>
-        <label>{t("Avatar", "Аватар")}<Input name="user[avatar]" type="file" accept="image/*" /></label>
+        <label><span class="flex items-center gap-2"><Icon name="text" size="compact" />{t("Bio", "О себе")}</span><textarea name="user[bio]" rows={2}>{person().user.bio ?? ""}</textarea></label>
+        <label><span class="flex items-center gap-2"><Icon name="image" size="compact" />{t("Avatar", "Аватар")}</span><Input name="user[avatar]" type="file" accept="image/*" /></label>
         <Show when={person().avatar_attached}><Button type="button" variant="outline" onClick={removeAvatar}>
           <Icon name="trash" />{t("Remove avatar", "Удалить аватар")}
         </Button></Show>

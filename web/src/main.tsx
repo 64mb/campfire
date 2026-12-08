@@ -410,7 +410,7 @@ function App() {
 
   const neutralAvatar = (value: string) => {
     const url = new URL(value, document.baseURI);
-    if (url.origin === location.origin) url.searchParams.set("theme", "neutral");
+    if (url.origin === location.origin) url.searchParams.set("theme", "neutral-v2");
     return url.href;
   };
 

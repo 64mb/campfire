@@ -26,10 +26,10 @@ pub async fn show(c: &mut Ctx) -> Result {
     c.use_live_response(); // `include ActiveStorage::Streaming`
     concerns::before_actions(c, Before::default()).await?;
     let user = from_avatar_token(c).await?;
-    let neutral = c.param_str("theme") == Some("neutral");
+    let neutral = matches!(c.param_str("theme"), Some("neutral" | "neutral-v2"));
 
     let freshness = Freshness {
-        etag: Some(cache_key_with_version(if neutral { "users-neutral" } else { "users" }, user.id, user.updated_at.jiff())),
+        etag: Some(cache_key_with_version(if neutral { "users-neutral-v2" } else { "users" }, user.id, user.updated_at.jiff())),
         template: template_found(c).then(|| TEMPLATE_DIGEST.to_string()),
         ..Freshness::default()
     };
