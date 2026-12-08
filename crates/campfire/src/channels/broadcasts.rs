@@ -144,6 +144,10 @@ impl Broadcasts {
         self.to(&Self::room_messages(room), Action::Remove, &dom_id("boost", boost.id, None), None, &[]);
     }
 
+    pub fn open_room_members_changed(&self) {
+        self.server.broadcast(super::rooms_list::OPEN_ROOMS_STREAM, &serde_json::json!({"type":"open_room_members_changed"}));
+    }
+
     pub fn member_rooms_changed(&self, user_id: i64) {
         self.rooms_changed(&super::rooms_list::member_stream(user_id));
     }

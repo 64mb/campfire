@@ -65,7 +65,9 @@ pub async fn room(c: &mut Ctx) -> Result {
             }))
         })
         .await?;
-    concerns::remember_last_room_visited(c, room_id);
+    if c.param_str("background") != Some("1") {
+        concerns::remember_last_room_visited(c, room_id);
+    }
     mobile::render(c, StatusCode::OK, json!({"room": data}))
 }
 

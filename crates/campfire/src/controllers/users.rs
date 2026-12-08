@@ -67,6 +67,7 @@ pub async fn create(c: &mut Ctx) -> Result {
     match result {
         Ok((user, pending)) => {
             attachments::analyze_later(c.app(), pending);
+            c.app().broadcasts.open_room_members_changed();
             concerns::start_new_session_for(c, user).await?;
             if super::web_api::requested(c) {
                 return super::mobile::user_response(c);

@@ -38,7 +38,16 @@ try {
   await admin.getByRole("button", { name: "Send", exact: true }).click();
   const post = admin.locator("article").filter({ hasText: text });
   await post.waitFor();
-  await guest.locator("article").filter({ hasText: text }).waitFor();
+  const received = guest.locator("article").filter({ hasText: text });
+  await received.waitFor();
+  assert.equal(await post.locator(".edited").count(), 0);
+  assert.equal(await received.locator(".edited").count(), 0);
+  await post.hover();
+  await post.getByRole("button", { name: "Message actions" }).click();
+  await admin.getByLabel("Add a boost").fill("👍");
+  await admin.getByRole("button", { name: "Add", exact: true }).click();
+  await received.locator(".boosts").getByText("👍").waitFor();
+  assert.equal(await received.locator(".edited").count(), 0);
 
   await admin.getByRole("button", { name: "Search messages" }).click();
   await admin.getByRole("textbox", { name: "Search all rooms" }).fill(text);

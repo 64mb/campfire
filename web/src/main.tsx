@@ -292,10 +292,29 @@ function App() {
       let firstConnection = true;
       const seen = new Map<number, number>();
       let update = 0;
+      let detailRequest = 0;
+      let appliedDetail = 0;
+      let roomsRequest = 0;
+      let appliedRooms = 0;
+      const syncDetail = async () => {
+        if (id === undefined || selected() !== id) return;
+        const version = ++detailRequest;
+        try {
+          const { room } = await api<{ room: RoomDetail }>(`/rooms/${id}?background=1`);
+          if (active && selected() === id && version > appliedDetail) {
+            appliedDetail = version;
+            setDetail(room);
+          }
+        } catch {
+          // retry on the next room event or reconnect
+        }
+      };
       const syncRooms = async () => {
+        const version = ++roomsRequest;
         try {
           const data = await api<{ rooms: Room[] }>("/rooms");
-          if (!active) return;
+          if (!active || version <= appliedRooms) return;
+          appliedRooms = version;
           setRooms(data.rooms);
           if (selected() === id && !data.rooms.some(item => item.id === id)) {
             const next = firstRoom(data.rooms);
@@ -365,14 +384,21 @@ function App() {
               if (!firstConnection || !anchorFromPath()) void refresh(undefined, !firstConnection);
               firstConnection = false;
             }
-            if (data.identifier === roomChannels[0]) void syncRooms();
+            if (data.identifier === roomChannels[0]) {
+              void syncRooms();
+              void syncDetail();
+            }
           }
           if (data.message?.type === "messages_changed") {
             void refresh(data.message.message_id);
             if (id !== undefined && document.visibilityState === "visible") void api(`/rooms/${id}/read`, { method: "POST" }).catch(() => undefined);
           }
-          if (data.message?.type === "rooms_changed" ||
-              (data.message?.room_id && roomChannels.slice(1).includes(data.identifier))) void syncRooms();
+          if (data.message?.type === "rooms_changed") {
+            void syncRooms();
+            void syncDetail();
+          } else if (data.message?.type === "open_room_members_changed" && detail()?.kind === "open") {
+            void syncDetail();
+          } else if (data.message?.room_id && roomChannels.slice(1).includes(data.identifier)) void syncRooms();
         };
       }
       connect();
