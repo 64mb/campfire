@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::pending;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use stun::message::{
     is_message,
 };
 use tokio::net::UdpSocket;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, watch};
 use turn::Error as TurnError;
 use turn::allocation::AllocationInfo;
 use turn::auth::{AuthHandler, generate_auth_key};
@@ -89,13 +90,11 @@ impl Relay {
         let admitted = Arc::new(Mutex::new(HashMap::new()));
         let config = ServerConfig {
             conn_configs: vec![ConnConfig {
-                conn: Arc::new(TurnSocket {
+                conn: Arc::new(TurnSocket::Listener {
                     socket,
-                    mode: SocketMode::Listener {
-                        peer: media_advertise,
-                        budget: Mutex::new(ControlBudget::new()),
-                        admitted: admitted.clone(),
-                    },
+                    peer: media_advertise,
+                    budget: Mutex::new(ControlBudget::new()),
+                    admitted: admitted.clone(),
                 }),
                 relay_addr_generator: Box::new(MediaRelay {
                     slots: Arc::new(Semaphore::new(ALLOCATION_CAPACITY)),
@@ -242,19 +241,27 @@ impl RelayAddressGenerator for MediaRelay {
         let socket = UdpSocket::bind(SocketAddr::new(self.local.ip(), 0)).await?;
         socket.connect(self.local).await?;
         let address = SocketAddr::new(self.advertised_ip, socket.local_addr()?.port());
-        let conn = Arc::new(TurnSocket { socket, mode: SocketMode::Allocation { peer: self.peer, _slot: slot } });
+        let conn = Arc::new(TurnSocket::Allocation {
+            peer: self.peer,
+            socket: RwLock::new(Some((socket, slot))),
+            closed: watch::Sender::new(false),
+        });
         Ok((conn, address))
     }
 }
 
-enum SocketMode {
-    Listener { peer: SocketAddr, budget: Mutex<ControlBudget>, admitted: Arc<Mutex<HashMap<SocketAddr, AdmittedControl>>> },
-    Allocation { peer: SocketAddr, _slot: OwnedSemaphorePermit },
-}
-
-struct TurnSocket {
-    socket: UdpSocket,
-    mode: SocketMode,
+enum TurnSocket {
+    Listener {
+        socket: UdpSocket,
+        peer: SocketAddr,
+        budget: Mutex<ControlBudget>,
+        admitted: Arc<Mutex<HashMap<SocketAddr, AdmittedControl>>>,
+    },
+    Allocation {
+        peer: SocketAddr,
+        socket: RwLock<Option<(UdpSocket, OwnedSemaphorePermit)>>,
+        closed: watch::Sender<bool>,
+    },
 }
 
 struct AdmittedControl {
@@ -350,15 +357,28 @@ impl Conn for TurnSocket {
     }
 
     async fn recv_from(&self, bytes: &mut [u8]) -> webrtc_util::Result<(usize, SocketAddr)> {
-        match &self.mode {
-            SocketMode::Listener { peer, budget, admitted } => loop {
-                let (size, source) = self.socket.recv_from(bytes).await?;
+        match self {
+            Self::Listener { socket, peer, budget, admitted } => loop {
+                let (size, source) = socket.recv_from(bytes).await?;
                 if accept_control(&bytes[..size], *peer, source, budget, admitted) {
                     return Ok((size, source));
                 }
             },
-            // the connected socket only receives from the local SFU and presents its advertised address
-            SocketMode::Allocation { peer, .. } => Ok((self.socket.recv(bytes).await?, *peer)),
+            Self::Allocation { peer, socket, closed } => {
+                let mut closing = closed.subscribe();
+                let guard = socket.read().await;
+                if let Some((socket, _)) = guard.as_ref() {
+                    tokio::select! {
+                        biased;
+                        _ = closing.wait_for(|done| *done) => (),
+                        result = socket.recv(bytes) => return Ok((result?, *peer)),
+                    }
+                }
+                drop(guard);
+                // TURN cancels this receive when the allocation drops, returning an error
+                // here would let its old receive task delete an allocation reusing the tuple
+                pending().await
+            }
         }
     }
 
@@ -367,25 +387,45 @@ impl Conn for TurnSocket {
     }
 
     async fn send_to(&self, bytes: &[u8], target: SocketAddr) -> webrtc_util::Result<usize> {
-        match self.mode {
-            SocketMode::Listener { .. } => Ok(self.socket.send_to(bytes, target).await?),
-            SocketMode::Allocation { peer, .. } if target == peer => Ok(self.socket.send(bytes).await?),
-            SocketMode::Allocation { .. } => Err(denied()),
+        match self {
+            Self::Listener { socket, .. } => Ok(socket.send_to(bytes, target).await?),
+            Self::Allocation { peer, socket, closed } if target == *peer => {
+                let mut closing = closed.subscribe();
+                let guard = socket.read().await;
+                let (socket, _) = guard.as_ref().ok_or_else(denied)?;
+                tokio::select! {
+                    biased;
+                    _ = closing.wait_for(|done| *done) => Err(denied()),
+                    result = socket.send(bytes) => Ok(result?),
+                }
+            }
+            Self::Allocation { .. } => Err(denied()),
         }
     }
 
     fn local_addr(&self) -> webrtc_util::Result<SocketAddr> {
-        Ok(self.socket.local_addr()?)
+        match self {
+            Self::Listener { socket, .. } => Ok(socket.local_addr()?),
+            Self::Allocation { socket, .. } => match socket.try_read().map_err(|_| denied())?.as_ref() {
+                Some((socket, _)) => Ok(socket.local_addr()?),
+                None => Err(denied()),
+            },
+        }
     }
 
     fn remote_addr(&self) -> Option<SocketAddr> {
-        match self.mode {
-            SocketMode::Listener { .. } => None,
-            SocketMode::Allocation { peer, .. } => Some(peer),
+        match self {
+            Self::Listener { .. } => None,
+            Self::Allocation { peer, .. } => Some(*peer),
         }
     }
 
     async fn close(&self) -> webrtc_util::Result<()> {
+        // TURN also calls [close] on the shared listener when an allocation ends
+        if let Self::Allocation { socket, closed, .. } = self {
+            closed.send_replace(true);
+            socket.write().await.take();
+        }
         Ok(())
     }
 
@@ -440,6 +480,8 @@ mod tests {
             relay.prune(&[ident]).await.unwrap();
             assert!(relay.identities().await.unwrap().is_empty());
             assert!(relay.admitted.lock().unwrap().is_empty());
+            assert!(UdpSocket::bind(relay_socket).await.is_ok(), "pruning must release the relay UDP port");
+            client.send_binding_request().await.expect("pruning must leave the shared TURN listener open");
         })
         .await
         .unwrap();
@@ -457,7 +499,11 @@ mod tests {
         assert!(relay.allocate_conn(true, 0).await.is_err());
         assert!(socket.send_to(b"blocked", local).await.is_err());
         assert!(socket.send_to(b"blocked", SocketAddr::new(peer.ip(), peer.port() - 1)).await.is_err());
-        drop(socket);
+        let allocation_addr = socket.local_addr().unwrap();
+        socket.close().await.unwrap();
+        socket.close().await.unwrap();
+        assert!(socket.send_to(b"closed", peer).await.is_err());
+        assert!(UdpSocket::bind(allocation_addr).await.is_ok());
         assert!(relay.allocate_conn(true, 0).await.is_ok());
     }
 }

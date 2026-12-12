@@ -186,7 +186,8 @@ class Api(
     companion object {
         fun normalize(value: String): String {
             val url = value.trim().toHttpUrl()
-            require((url.scheme == "https" || (BuildConfig.DEBUG && url.scheme == "http" && url.host in listOf("127.0.0.1", "localhost"))) && url.username.isEmpty() && url.password.isEmpty() && url.encodedPath == "/" && url.query == null && url.fragment == null) { "Enter an HTTPS server origin, for example https://chat.example.com" }
+            val localTests = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "integration"
+            require((url.scheme == "https" || (localTests && url.scheme == "http" && url.host in listOf("127.0.0.1", "localhost"))) && url.username.isEmpty() && url.password.isEmpty() && url.encodedPath == "/" && url.query == null && url.fragment == null) { "Enter an HTTPS server origin, for example https://chat.example.com" }
             return url.toString().removeSuffix("/")
         }
     }

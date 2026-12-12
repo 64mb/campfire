@@ -72,18 +72,21 @@ internal class VoiceOutputController(
     }
 }
 
+internal fun voiceOutputKind(type: Int): VoiceOutputKind? = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> VoiceOutputKind.Speaker
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> VoiceOutputKind.Earpiece
+    // [TYPE_BLUETOOTH_A2DP] is a media profile, not a communication route
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    AudioDeviceInfo.TYPE_HEARING_AID -> VoiceOutputKind.Bluetooth
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_LINE_ANALOG,
+    AudioDeviceInfo.TYPE_LINE_DIGITAL -> VoiceOutputKind.Wired
+    else -> null
+}
+
 internal class AndroidVoiceOutputDevices(private val audio: AudioManager) : VoiceOutputDevices {
     override fun available(): List<VoiceOutput> = audio.availableCommunicationDevices.mapNotNull { device ->
-        val kind = when (device.type) {
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> VoiceOutputKind.Speaker
-            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> VoiceOutputKind.Earpiece
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
-            AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> VoiceOutputKind.Bluetooth
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_LINE_ANALOG,
-            AudioDeviceInfo.TYPE_LINE_DIGITAL -> VoiceOutputKind.Wired
-            else -> return@mapNotNull null
-        }
+        val kind = voiceOutputKind(device.type) ?: return@mapNotNull null
         val name = if (kind == VoiceOutputKind.Bluetooth || kind == VoiceOutputKind.Wired) device.productName.toString() else ""
         VoiceOutput(device.id, kind, name)
     }.sortedBy { it.kind }
@@ -91,7 +94,8 @@ internal class AndroidVoiceOutputDevices(private val audio: AudioManager) : Voic
     override fun active() = audio.communicationDevice?.id
 
     override fun select(id: Int): Boolean {
-        val device = audio.availableCommunicationDevices.firstOrNull { it.id == id } ?: return false
+        val device = audio.availableCommunicationDevices.firstOrNull { it.id == id && voiceOutputKind(it.type) != null }
+            ?: return false
         return try {
             audio.setCommunicationDevice(device)
         } catch (_: IllegalArgumentException) {

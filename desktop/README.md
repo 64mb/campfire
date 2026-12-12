@@ -6,7 +6,7 @@ The app remembers the server address and email. With **Stay signed in**, it stor
 
 **Check for updates** checks official GitHub releases on demand. The desktop app does not contact GitHub for updates on startup. Choose **Download** to save the matching installer and verify its SHA-256 digest. Close Campfire and install the verified package to finish the update; the app never silently runs an installer.
 
-Use **Join voice** in a voice-enabled room. The microphone opens only after the WebRTC connection is established. Mute and leave controls are available during the call. Voice currently uses direct IPv4 UDP, without a TURN relay or acoustic echo cancellation. Use headphones to avoid echo.
+Use **Join voice muted** in a voice-enabled room. The microphone opens only after the WebRTC connection is established. You send silence until you click **Unmute**. A transport disconnect releases the audio streams and clears the mixer before reconnection. Voice currently uses direct IPv4 UDP, without a TURN relay or acoustic echo cancellation. Use headphones to avoid echo.
 
 ```sh
 cargo run --manifest-path desktop/Cargo.toml --locked
@@ -15,7 +15,9 @@ cargo test --manifest-path desktop/Cargo.toml --locked
 
 Building voice requires a C toolchain and CMake. Linux also requires ALSA and D-Bus development headers (`libasound2-dev` and `libdbus-1-dev` on Debian or Ubuntu).
 
-With the Campfire server binary built (`cargo build -p campfire`), run `python3 desktop/smoke.py` from the repository root. It creates a disposable loopback installation, checks message delivery over Action Cable and attachment download, and verifies that two clients exchange synthetic Opus audio and leave the room. It does not record from the system microphone or touch production data.
+With the Campfire server binary built (`cargo build -p campfire`), run `python3 desktop/smoke.py` from the repository root. It creates a disposable loopback installation, checks message delivery over Action Cable and attachment download, and verifies that two clients exchange synthetic Opus audio and leave the room. Each endpoint must detect at least 25 frames of the other endpoint's tone and reject its own tone, including when mixed with remote audio. It does not record from the system microphone or touch production data.
+
+With synthetic 20 ms frames, the first complete frame now plays on the first mixer tick rather than the second. After a 60 ms burst, the 44.1 kHz stereo output test leaves 20 ms queued after a 20 ms callback instead of 40 ms. A single longer Opus packet is not treated as a burst. The RTP gap window is now 3 packets or 40 ms instead of 15 packets or 1 s. These limits trade tolerance of late packets for shorter queues; they are not end-to-end delay measurements. A reconnect starts muted again.
 
 The **Desktop packages** workflow builds the app on all three platforms. Artifacts are unsigned by a publisher and are not notarized. The Linux packages are built on Ubuntu 24.04 and require glibc 2.39 or newer.
 

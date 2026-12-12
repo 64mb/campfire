@@ -19,19 +19,26 @@
     const source = context.createMediaStreamSource(new MediaStream([event.track]));
     const detector = context.createScriptProcessor(256, 1, 1);
     const step = 2 * Math.PI * 700 / context.sampleRate;
+    const ownStep = 2 * Math.PI * 900 / context.sampleRate;
+    let selfFrames = 0;
     detector.onaudioprocess = (e) => {
       const samples = e.inputBuffer.getChannelData(0);
-      let power = 0, amp1 = 0, amp2 = 0;
+      let power = 0, amp1 = 0, amp2 = 0, own1 = 0, own2 = 0;
       for (let i = 0; i < samples.length; i++) {
         const sample = samples[i];
         power += sample * sample;
         amp1 += sample * Math.cos(step * i);
         amp2 += sample * Math.sin(step * i);
+        own1 += sample * Math.cos(ownStep * i);
+        own2 += sample * Math.sin(ownStep * i);
       }
       const ratio = 2 * (amp1 * amp1 + amp2 * amp2) / (samples.length * power);
       const detected = power / samples.length > 0.0001 && ratio > 0.55;
       if (detected && !lastTone.get(detector)) rx.push({direction: "rx", epochMs: Date.now()});
       lastTone.set(detector, detected);
+      const ownRatio = 2 * (own1 * own1 + own2 * own2) / (samples.length * power);
+      selfFrames = power / samples.length > 0.0001 && ownRatio > 0.3 ? selfFrames + 1 : 0;
+      if (selfFrames === 5) rx.push({direction: "self", epochMs: Date.now()});
     };
     source.connect(detector);
     detector.connect(context.destination);

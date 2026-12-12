@@ -146,6 +146,10 @@ path. See the [design notes](docs/voice-research.md).
 - Existing rooms can optionally host browser audio calls through the built-in WebRTC SFU.
   Room settings are stored in a separate additive SQLite table.
   Browser calls request microphone processing and reserve playback headroom for overlapping voices.
+  Each remote slot owns one playback element, even if a browser replaces its track. The SFU
+  excludes the sender and drains outgoing audio immediately after forwarding. Run `npm --prefix web test`
+  for browser lifecycle checks and see the [device feedback test](android/benchmarks/voice/README.md)
+  for the two-way tone and latency checks.
 
 
 - The web interface uses a neutral light/dark palette, a wider conversation area, a compact

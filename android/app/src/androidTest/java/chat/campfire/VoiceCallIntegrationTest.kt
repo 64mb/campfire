@@ -3,6 +3,8 @@ package chat.campfire
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.media.AudioManager
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.lifecycle.Lifecycle
@@ -73,7 +75,12 @@ class VoiceCallIntegrationTest {
                     assertNull(VoiceCallService.error.value)
                     awaitParticipant(api, room, userId, present = false)
 
-                    repeat(2) { attempt ->
+                    val cycles = arguments.getString("voiceCycles")?.toInt() ?: 2
+                    require(cycles in 2..20)
+                    val audio = context.getSystemService(AudioManager::class.java)
+                    val originalMode = audio.mode
+                    var previousLeave: PendingIntent? = null
+                    repeat(cycles) { attempt ->
                         scenario.onActivity { VoiceCallService.join(it, room) }
                         val joined = withTimeout(60_000) {
                             combine(VoiceCallService.call, VoiceCallService.error) { call, error ->
@@ -83,6 +90,9 @@ class VoiceCallIntegrationTest {
                         }
                         assertEquals(room.id, joined?.room?.id)
                         assertFalse(checkNotNull(joined).muted)
+                        previousLeave?.send()
+                        instrumentation.waitForIdleSync()
+                        assertEquals(joined.generation, VoiceCallService.call.value?.generation)
                         awaitParticipant(api, room, userId, present = true)
                         val outputs = checkNotNull(joined.output).devices
                         val speaker = outputs.firstOrNull { it.kind == VoiceOutputKind.Speaker }
@@ -102,7 +112,7 @@ class VoiceCallIntegrationTest {
                         assertTrue(checkNotNull(VoiceCallService.call.value).muted)
                         scenario.moveToState(Lifecycle.State.CREATED)
                         // allow a voice status poll while the activity is stopped
-                        delay(5_500)
+                        delay(if (attempt < 2) 5_500 else 250)
                         assertTrue(checkNotNull(VoiceCallService.call.value).connected)
                         assertTrue(checkNotNull(VoiceCallService.call.value).muted)
                         awaitParticipant(api, room, userId, present = true)
@@ -115,7 +125,8 @@ class VoiceCallIntegrationTest {
                         val manager = context.getSystemService(NotificationManager::class.java)
                         val notification = manager.activeNotifications.single { it.notification.category == Notification.CATEGORY_CALL }
                         val leaveAction = notification.notification.actions.single()
-                        if (attempt == 0) {
+                        previousLeave = leaveAction.actionIntent
+                        if (attempt % 2 == 0) {
                             withTimeout(10_000) {
                                 while (!clickLabel(instrumentation.uiAutomation.rootInActiveWindow, leaveAction.title.toString())) delay(100)
                             }
@@ -123,9 +134,23 @@ class VoiceCallIntegrationTest {
                             leaveAction.actionIntent.send()
                         }
                         awaitCallStopped()
+                        withTimeout(5_000) { while (audio.mode != originalMode) delay(50) }
                         assertEquals(Lifecycle.State.RESUMED, scenario.state)
+                        scenario.onActivity { assertFalse(it.isFinishing || it.isDestroyed) }
                         assertNull(VoiceCallService.error.value)
                         awaitParticipant(api, room, userId, present = false)
+                    }
+                    for (waitMs in listOf(10L, 50L, 150L, 350L)) {
+                        scenario.onActivity { VoiceCallService.join(it, room) }
+                        delay(waitMs)
+                        scenario.onActivity {
+                            VoiceCallService.stop(it)
+                            VoiceCallService.stop(it)
+                        }
+                        awaitCallStopped()
+                        awaitParticipant(api, room, userId, present = false)
+                        assertNull(VoiceCallService.error.value)
+                        assertEquals(Lifecycle.State.RESUMED, scenario.state)
                     }
                 } finally {
                     instrumentation.runOnMainSync {

@@ -16,7 +16,7 @@ use opus::{Application, Channels, Decoder, Encoder};
 use str0m::{
     Candidate, Event, Input, Output, Rtc, RtcConfig,
     change::SdpAnswer,
-    media::{Direction, MediaData, MediaKind, MediaTime, Mid},
+    media::{Direction, MediaKind, MediaTime, Mid},
     net::{Protocol, Receive},
 };
 
@@ -38,11 +38,17 @@ pub enum CallStatus {
     Ended(Option<String>),
 }
 
-#[derive(Default)]
 struct Control {
     stop: AtomicBool,
     mic_epoch: Arc<AtomicU64>,
     status: Mutex<CallStatus>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        // require an explicit unmute before sending live audio on a new call
+        Self { stop: AtomicBool::new(false), mic_epoch: Arc::new(AtomicU64::new(1)), status: Mutex::default() }
+    }
 }
 
 pub struct Call {
@@ -68,9 +74,13 @@ impl Call {
         !self.control.mic_epoch.load(Ordering::Acquire).is_multiple_of(2)
     }
     pub fn toggle_mute(&self) {
-        self.control.mic_epoch.fetch_add(1, Ordering::AcqRel);
+        let status = self.control.status.lock().unwrap();
+        if matches!(*status, CallStatus::Connected) && !self.leaving() {
+            self.control.mic_epoch.fetch_add(1, Ordering::AcqRel);
+        }
     }
     pub fn leave(&self) {
+        let _status = self.control.status.lock().unwrap();
         self.control.stop.store(true, Ordering::Release);
         self.control.mic_epoch.fetch_or(1, Ordering::AcqRel);
     }
@@ -86,8 +96,15 @@ impl Drop for Call {
 }
 
 fn set_status(control: &Control, status: CallStatus, notifications: &Notifications) {
-    *control.status.lock().unwrap() = status;
-    notifications.wake();
+    let mut current = control.status.lock().unwrap();
+    if matches!(status, CallStatus::Ended(_)) || !control.stop.load(Ordering::Acquire) {
+        if matches!(status, CallStatus::Connecting) {
+            control.mic_epoch.fetch_or(1, Ordering::AcqRel);
+        }
+        *current = status;
+        drop(current);
+        notifications.wake();
+    }
 }
 
 fn run<A: VoiceAudio>(
@@ -95,7 +112,7 @@ fn run<A: VoiceAudio>(
     room: u64,
     control: &Control,
     notifications: &Notifications,
-    start_audio: impl FnOnce() -> Result<A>,
+    start_audio: impl FnMut() -> Result<A>,
 ) -> Result<()> {
     if control.stop.load(Ordering::Acquire) {
         return Ok(());
@@ -109,13 +126,16 @@ fn run<A: VoiceAudio>(
     }
     let socket = media_socket(api.origin())?;
     let local_address = socket.local_addr().map_err(|_| "Could not read the voice socket address")?;
-    let mut rtc = RtcConfig::new().clear_codecs().enable_opus(true, false).build(Instant::now());
+    let mut rtc = rtc_config().build(Instant::now());
     let candidate = Candidate::host(local_address, Protocol::Udp).map_err(|_| "Could not configure a voice candidate")?;
     rtc.add_local_candidate(candidate);
     let mut changes = rtc.sdp_api();
     let microphone = changes.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
     let downlinks = std::array::from_fn(|_| changes.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None));
     let (offer, pending) = changes.apply().ok_or("Could not build a voice offer")?;
+    if control.stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let peer = api.join_voice(room, offer.to_sdp_string())?;
     let result = if control.stop.load(Ordering::Acquire) {
         Ok(())
@@ -134,6 +154,11 @@ fn run<A: VoiceAudio>(
         (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
         (Ok(()), Ok(())) => Ok(()),
     }
+}
+
+fn rtc_config() -> RtcConfig {
+    // let audio resume promptly after loss rather than waiting on the default reorder window
+    RtcConfig::new().clear_codecs().enable_opus(true, false).set_reordering_size_audio(3).set_reordering_timeout_audio(Some(FRAME_TIME * 2))
 }
 
 fn media_socket(origin: &str) -> Result<UdpSocket> {
@@ -158,6 +183,49 @@ struct Tracks {
     microphone: Mid,
     downlinks: [Mid; SLOTS],
     own_slot: usize,
+}
+
+impl Tracks {
+    fn peer_slot(&self, mid: Mid) -> Option<usize> {
+        self.downlinks.iter().position(|candidate| *candidate == mid).filter(|slot| *slot != self.own_slot)
+    }
+}
+
+struct Devices<A> {
+    audio: Option<A>,
+    disconnected_since: Instant,
+}
+
+impl<A> Devices<A> {
+    fn new(now: Instant) -> Self {
+        Self { audio: None, disconnected_since: now }
+    }
+
+    fn update(&mut self, connected: bool, now: Instant, control: &Control, start: impl FnOnce() -> Result<A>) -> Result<()> {
+        if control.stop.load(Ordering::Acquire) {
+            self.audio = None;
+        } else if connected {
+            if self.audio.is_none() {
+                let audio = start();
+                if !control.stop.load(Ordering::Acquire) {
+                    self.audio = Some(audio?);
+                }
+            }
+        } else {
+            if self.audio.take().is_some() {
+                self.disconnected_since = now;
+            }
+            if now.saturating_duration_since(self.disconnected_since) >= CONNECT_TIMEOUT {
+                return Err("Voice could not connect over UDP. Check the network and try again.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn microphone_frame(audio: &mut impl VoiceAudio, epoch: u64) -> [f32; FRAME] {
+    let captured = audio.capture(epoch);
+    if epoch.is_multiple_of(2) { captured } else { [0.0; FRAME] }
 }
 
 trait VoiceAudio {
@@ -185,19 +253,17 @@ fn transport<A: VoiceAudio>(
     ids: Tracks,
     control: &Control,
     notifications: &Notifications,
-    start_audio: impl FnOnce() -> Result<A>,
+    mut start_audio: impl FnMut() -> Result<A>,
 ) -> Result<()> {
     if ids.own_slot >= SLOTS {
         return Err("Campfire returned an invalid voice slot".into());
     }
     let mut mixer = Mixer::new()?;
     let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip).map_err(|_| "Could not initialize the voice encoder")?;
-    let mut start_audio = Some(start_audio);
-    let mut audio = None;
     let mut sample_index = 0;
     let mut encoder_epoch = 0;
     let start = Instant::now();
-    let mut disconnected_at = start;
+    let mut devices = Devices::new(start);
     let mut next_frame = start;
     let mut packet = [0; 2048];
     let mut compressed = [0; 1275];
@@ -215,37 +281,42 @@ fn transport<A: VoiceAudio>(
                     socket.send_to(&packet.contents, packet.destination).map_err(|_| "Could not send voice packets")?;
                 }
                 Output::Event(Event::MediaData(data)) => {
-                    if let Some(slot) = ids.downlinks.iter().position(|mid| *mid == data.mid)
-                        && slot != ids.own_slot
+                    if rtc.is_connected()
+                        && let Some(slot) = ids.peer_slot(data.mid)
                     {
-                        mixer.receive(slot, data);
+                        mixer.receive(slot, &data.data, now);
                     }
                 }
                 Output::Event(_) => {}
             }
         }
-        if rtc.is_connected() {
-            disconnected_at = now;
-            if let Some(start_audio) = start_audio.take() {
-                if control.stop.load(Ordering::Acquire) {
-                    return Ok(());
-                }
-                audio = Some(start_audio()?);
+        let was_running = devices.audio.is_some();
+        devices.update(rtc.is_connected(), now, control, &mut start_audio)?;
+        if control.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        match (was_running, devices.audio.is_some()) {
+            (true, false) => {
+                mixer = Mixer::new()?;
+                set_status(control, CallStatus::Connecting, notifications);
+            }
+            (false, true) => {
+                encoder.reset_state().map_err(|_| "Could not reset the voice encoder")?;
+                encoder_epoch = control.mic_epoch.load(Ordering::Acquire);
                 set_status(control, CallStatus::Connected, notifications);
                 next_frame = Instant::now();
             }
-        } else if now.saturating_duration_since(disconnected_at) >= CONNECT_TIMEOUT {
-            return Err("Voice could not connect over UDP. Check the network and try again.".into());
+            _ => {}
         }
-        if let Some(audio) = &mut audio {
+        if let Some(audio) = &mut devices.audio {
             if audio.failed() {
                 return Err("An audio device disconnected".into());
             }
             if now >= next_frame {
                 next_frame = (next_frame + FRAME_TIME).max(now + FRAME_TIME / 2);
                 let epoch = control.mic_epoch.load(Ordering::Acquire);
-                let microphone = audio.capture(epoch);
-                audio.play(&mixer.frame());
+                let microphone = microphone_frame(audio, epoch);
+                audio.play(&mixer.frame(now));
                 if rtc.is_connected()
                     && let Some(writer) = rtc.writer(ids.microphone)
                 {
@@ -258,6 +329,7 @@ fn transport<A: VoiceAudio>(
                         let size = encoder.encode_float(&microphone, &mut compressed).map_err(|_| "Could not encode voice audio")?;
                         let stamp = MediaTime::from_millis(sample_index * 20);
                         sample_index += 1;
+                        let _status = control.status.lock().unwrap();
                         if !control.stop.load(Ordering::Acquire) && control.mic_epoch.load(Ordering::Acquire) == epoch {
                             writer.write(pt, now, stamp, &compressed[..size]).map_err(|_| "Could not send voice audio")?;
                         }
@@ -267,7 +339,7 @@ fn transport<A: VoiceAudio>(
             }
         }
         let until_network = network_deadline.saturating_duration_since(Instant::now());
-        let until_frame = audio.as_ref().map_or(Duration::from_millis(5), |_| next_frame.saturating_duration_since(Instant::now()));
+        let until_frame = devices.audio.as_ref().map_or(Duration::from_millis(5), |_| next_frame.saturating_duration_since(Instant::now()));
         if until_network.is_zero() || until_frame.is_zero() {
             continue;
         }
@@ -290,10 +362,13 @@ fn transport<A: VoiceAudio>(
 #[cfg(test)]
 mod tests;
 
+const PLAYOUT_BUFFER: usize = FRAME * 2;
+const PLAYOUT_MAX_IDLE: Duration = Duration::from_millis(40);
+
 struct Mixer {
     decoders: Vec<Decoder>,
     queues: [VecDeque<f32>; SLOTS],
-    active: [bool; SLOTS],
+    expires: [Option<Instant>; SLOTS],
 }
 
 impl Mixer {
@@ -302,26 +377,41 @@ impl Mixer {
             .map(|_| Decoder::new(RATE, Channels::Mono))
             .collect::<std::result::Result<_, _>>()
             .map_err(|_| "Could not initialize the voice decoder")?;
-        Ok(Self { decoders, queues: std::array::from_fn(|_| VecDeque::with_capacity(FRAME * 3)), active: [false; SLOTS] })
+        Ok(Self { decoders, queues: std::array::from_fn(|_| VecDeque::with_capacity(PLAYOUT_BUFFER)), expires: [None; SLOTS] })
     }
 
-    fn receive(&mut self, slot: usize, data: MediaData) {
+    fn receive(&mut self, slot: usize, packet: &[u8], now: Instant) {
         let mut samples = [0.0; RATE as usize * 120 / 1000];
-        if let Ok(count) = self.decoders[slot].decode_float(&data.data, &mut samples, false) {
-            let queue = &mut self.queues[slot];
-            let samples = &samples[count.saturating_sub(FRAME * 3)..count];
-            let discard = (queue.len() + samples.len()).saturating_sub(FRAME * 3);
-            queue.drain(..discard);
-            queue.extend(samples);
+        if let Ok(count) = self.decoders[slot].decode_float(packet, &mut samples, false) {
+            self.enqueue(slot, &samples[..count], now);
         }
     }
 
-    fn frame(&mut self) -> [f32; FRAME] {
+    fn expire(&mut self, slot: usize, now: Instant) {
+        if self.expires[slot].is_some_and(|deadline| now >= deadline) {
+            self.queues[slot].clear();
+            self.expires[slot] = None;
+        }
+    }
+
+    fn enqueue(&mut self, slot: usize, samples: &[f32], now: Instant) {
+        self.expire(slot, now);
+        // bound burst backlog without clipping a single long Opus packet (up to 120 ms)
+        let packet_time = FRAME_TIME * samples.len().div_ceil(FRAME) as u32;
+        self.expires[slot] = Some(now + PLAYOUT_MAX_IDLE.max(packet_time + FRAME_TIME));
+        let queue = &mut self.queues[slot];
+        let discard = (queue.len() + samples.len()).saturating_sub(PLAYOUT_BUFFER.max(samples.len() + FRAME));
+        queue.drain(..discard);
+        queue.extend(samples);
+    }
+
+    fn frame(&mut self, now: Instant) -> [f32; FRAME] {
         let mut frame = [0.0; FRAME];
         let mut speaking = 0;
-        for (queue, active) in self.queues.iter_mut().zip(&mut self.active) {
-            *active = queue.len() >= if *active { FRAME } else { FRAME * 2 };
-            if *active {
+        for slot in 0..SLOTS {
+            self.expire(slot, now);
+            let queue = &mut self.queues[slot];
+            if queue.len() >= FRAME {
                 speaking += 1;
                 for (sum, sample) in frame.iter_mut().zip(queue.drain(..FRAME)) {
                     *sum += sample;

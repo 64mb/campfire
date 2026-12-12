@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from contextlib import contextmanager
 import http.cookiejar
 import json
 import os
@@ -63,10 +64,12 @@ def seed(storage, base):
     return room
 
 
-def main():
+@contextmanager
+def voice_fixture(address="127.0.0.1", *, solid=False):
     backend = Path(os.environ.get("CAMPFIRE_FIXTURE_SERVER", ROOT / "target" / "debug" / "campfire")).resolve()
     if not backend.is_file():
-        raise SystemExit("Build the server with cargo build -p campfire or set CAMPFIRE_FIXTURE_SERVER")
+        build = 'CAMPFIRE_WEB_DIST="$PWD/web/dist" cargo build -p campfire' if solid else 'cargo build -p campfire'
+        raise SystemExit(f"Build the server with {build} or set CAMPFIRE_FIXTURE_SERVER")
     port = free_port(socket.SOCK_STREAM)
     udp = free_port(socket.SOCK_DGRAM)
     base = f"http://127.0.0.1:{port}"
@@ -75,7 +78,9 @@ def main():
         environment = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "SYSTEMROOT") if key in os.environ}
         environment.update(SECRET_KEY_BASE=secrets.token_hex(64), DISABLE_SSL="1", HTTP_PORT="0",
                            TARGET_PORT=str(port), TARGET_BIND="127.0.0.1", CAMPFIRE_STORAGE_PATH=str(storage),
-                           CAMPFIRE_VOICE_BIND=f"127.0.0.1:{udp}", CAMPFIRE_VOICE_ADVERTISE=f"127.0.0.1:{udp}")
+                           CAMPFIRE_VOICE_BIND=f"{address}:{udp}", CAMPFIRE_VOICE_ADVERTISE=f"{address}:{udp}")
+        if solid:
+            environment['CAMPFIRE_SOLID_WEB'] = 'true'
         logfile = Path(temp) / "server.log"
         with logfile.open("wb") as log:
             process = subprocess.Popen([backend, "server"], cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT)
@@ -85,9 +90,10 @@ def main():
             fixture = dict(os.environ, CAMPFIRE_FIXTURE_ORIGIN=base, CAMPFIRE_FIXTURE_ROOM=str(room),
                            CAMPFIRE_FIXTURE_FIRST_EMAIL="administrator@example.test",
                            CAMPFIRE_FIXTURE_SECOND_EMAIL="guest@example.test", CAMPFIRE_FIXTURE_PASSWORD=PASSWORD)
-            subprocess.run(["cargo", "test", "--locked", "--manifest-path", str(MANIFEST), "--",
-                            "--include-ignored", "--test-threads=1"], cwd=ROOT, env=fixture, check=True)
+            yield fixture
         except Exception:
+            if solid and process.poll() is not None:
+                print('For Solid, run npm --prefix web run build and CAMPFIRE_WEB_DIST="$PWD/web/dist" cargo build -p campfire')
             print(logfile.read_text(errors="replace")[-4000:])
             raise
         finally:
@@ -100,4 +106,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with voice_fixture() as fixture:
+        subprocess.run(["cargo", "test", "--locked", "--manifest-path", str(MANIFEST), "--",
+                        "--include-ignored", "--test-threads=1"], cwd=ROOT, env=fixture, check=True)

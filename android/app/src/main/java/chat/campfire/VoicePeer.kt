@@ -3,6 +3,7 @@ package chat.campfire
 import android.content.Context
 import android.media.AudioManager
 import android.os.Looper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +42,8 @@ internal class VoicePeer(
     private var peer: PeerConnection? = null
     private var source: AudioSource? = null
     private var microphone: AudioTrack? = null
-    private var closed = false
+    @Volatile private var closed = false
+    private var pendingSdp: CompletableDeferred<*>? = null
     private val firstCandidate = CompletableDeferred<Unit>()
     private val reflexiveCandidate = CompletableDeferred<Unit>()
     private val relayCandidate = CompletableDeferred<Unit>()
@@ -64,14 +66,14 @@ internal class VoicePeer(
             netEqResampleIntervalMs?.let {
                 factoryBuilder.setFieldTrials("WebRTC-Audio-NetEqDelayManagerConfig/resample_interval_ms:$it/")
             }
-            val audioDevice = configureAudioDevice?.let { configure ->
-                JavaAudioDeviceModule.builder(appContext).apply(configure).createAudioDeviceModule()
-            }
+            val audioDevice = JavaAudioDeviceModule.builder(appContext)
+                .apply { configureAudioDevice?.invoke(this) }
+                .createAudioDeviceModule()
             val rtcFactory = try {
-                if (audioDevice != null) factoryBuilder.setAudioDeviceModule(audioDevice)
-                factoryBuilder.createPeerConnectionFactory().also { factory = it }
+                factoryBuilder.setAudioDeviceModule(audioDevice).createPeerConnectionFactory().also { factory = it }
             } finally {
-                audioDevice?.release()
+                // release the Java-owned native reference, including on the default audio path
+                audioDevice.release()
             }
             val configuration = PeerConnection.RTCConfiguration(iceServers.map { server ->
                 PeerConnection.IceServer.builder(server.urls)
@@ -111,6 +113,7 @@ internal class VoicePeer(
                 if (usesTurn) relayCandidate.await()
                 else if (iceServers.isNotEmpty()) reflexiveCandidate.await()
             }
+            checkOpen()
             val sdp = checkNotNull(connection.localDescription).description
             check(sdp.lineSequence().any { it.startsWith("a=candidate:") }) { "No voice ICE candidates" }
             return sdp
@@ -123,11 +126,13 @@ internal class VoicePeer(
     suspend fun answer(sdp: String, ownSlot: Int) {
         checkMainThread()
         require(ownSlot in 0 until VOICE_SLOT_COUNT)
+        checkOpen()
         val connection = checkNotNull(peer)
         setDescription { connection.setRemoteDescription(it, SessionDescription(SessionDescription.Type.ANSWER, sdp)) }
-        connection.transceivers.drop(1).forEachIndexed { index, transceiver ->
-            if (index == ownSlot) transceiver.receiver.track()?.setEnabled(false)
-        }
+        // the offer has one microphone section followed by the four downlinks
+        val ownTrack = connection.transceivers[ownSlot + 1].receiver.track() as AudioTrack
+        // set the receiver gain before playout instead of posting a track-enabled change
+        ownTrack.setVolume(0.0)
         connection.setAudioPlayout(true)
     }
 
@@ -145,22 +150,26 @@ internal class VoicePeer(
         checkMainThread()
         if (closed) return
         closed = true
-        connectionState.value = VoicePeerState.Closed
-        firstCandidate.cancel()
-        reflexiveCandidate.cancel()
-        relayCandidate.cancel()
-        peer?.dispose()
-        peer = null
-        microphone?.dispose()
-        microphone = null
-        source?.dispose()
-        source = null
-        factory?.dispose()
-        factory = null
-        previousAudioMode?.let { mode ->
-            if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) audioManager.mode = mode
+        try {
+            peer?.dispose()
+            peer = null
+            microphone?.dispose()
+            microphone = null
+            source?.dispose()
+            source = null
+            factory?.dispose()
+            factory = null
+        } finally {
+            connectionState.value = VoicePeerState.Closed
+            pendingSdp?.cancel()
+            firstCandidate.cancel()
+            reflexiveCandidate.cancel()
+            relayCandidate.cancel()
+            previousAudioMode?.let { mode ->
+                if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) audioManager.mode = mode
+            }
+            previousAudioMode = null
         }
-        previousAudioMode = null
     }
 
     private val observer = object : PeerConnection.Observer {
@@ -173,7 +182,7 @@ internal class VoicePeer(
                 PeerConnection.PeerConnectionState.FAILED -> VoicePeerState.Failed
                 PeerConnection.PeerConnectionState.CLOSED -> VoicePeerState.Closed
             }
-            connectionState.update { if (it == VoicePeerState.Closed) it else mapped }
+            connectionState.update { if (closed || it == VoicePeerState.Closed) it else mapped }
         }
 
         override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState) = Unit
@@ -193,8 +202,7 @@ internal class VoicePeer(
         override fun onRenegotiationNeeded() = Unit
     }
 
-    private suspend fun createOffer(connection: PeerConnection): SessionDescription {
-        val result = CompletableDeferred<SessionDescription>()
+    private suspend fun createOffer(connection: PeerConnection): SessionDescription = awaitSdp { result ->
         connection.createOffer(object : DescriptionObserver() {
             override fun onCreateSuccess(sdp: SessionDescription) {
                 result.complete(sdp)
@@ -204,11 +212,9 @@ internal class VoicePeer(
                 result.completeExceptionally(IllegalStateException(reason))
             }
         }, MediaConstraints())
-        return withTimeout(SDP_TIMEOUT_MS) { result.await() }
     }
 
-    private suspend fun setDescription(set: (SdpObserver) -> Unit) {
-        val result = CompletableDeferred<Unit>()
+    private suspend fun setDescription(set: (SdpObserver) -> Unit): Unit = awaitSdp { result ->
         set(object : DescriptionObserver() {
             override fun onSetSuccess() {
                 result.complete(Unit)
@@ -218,7 +224,23 @@ internal class VoicePeer(
                 result.completeExceptionally(IllegalStateException(reason))
             }
         })
-        withTimeout(SDP_TIMEOUT_MS) { result.await() }
+    }
+
+    private suspend fun <T> awaitSdp(start: (CompletableDeferred<T>) -> Unit): T {
+        checkOpen()
+        check(pendingSdp == null)
+        val result = CompletableDeferred<T>()
+        pendingSdp = result
+        try {
+            start(result)
+            return withTimeout(SDP_TIMEOUT_MS) { result.await() }.also { checkOpen() }
+        } finally {
+            pendingSdp = null
+        }
+    }
+
+    private fun checkOpen() {
+        if (closed) throw CancellationException("Voice peer closed")
     }
 
     private open class DescriptionObserver : SdpObserver {

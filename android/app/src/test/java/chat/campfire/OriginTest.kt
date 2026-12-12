@@ -15,7 +15,7 @@ class OriginTest {
         }
     }
     @Test fun acceptsDebugLoopbackOnly() {
-        if (BuildConfig.DEBUG) assertEquals("http://127.0.0.1:3000", Api.normalize("http://127.0.0.1:3000"))
+        if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "integration") assertEquals("http://127.0.0.1:3000", Api.normalize("http://127.0.0.1:3000"))
         else assertThrows(IllegalArgumentException::class.java) { Api.normalize("http://127.0.0.1:3000") }
     }
 }

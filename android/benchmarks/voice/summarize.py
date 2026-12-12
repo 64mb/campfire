@@ -116,6 +116,10 @@ def main():
         "androidMinusMacMs": round(offset, 1),
         "webToAndroid": pulse_delays(web_tx, phone_rx, start, end),
         "androidToWeb": pulse_delays(phone_tx, web_rx, start, end),
+        "selfToneDetections": {
+            "android": len(markers(android_tones, "self")),
+            "browser": len(markers(browser["tones"], "self")),
+        },
         "androidStats": interval_stats(android, android_timestamp, start, end),
         "browserStats": interval_stats(browser["rows"], browser_timestamp, start, end),
         "browserAudioBaseMs": 1000 * (browser.get("baseLatency") or 0),

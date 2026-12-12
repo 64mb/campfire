@@ -101,6 +101,7 @@ jobs:
           ruby verification/bench/test_benchmark.rb
           ruby verification/bench/test_check_sample.rb
           ruby verification/bench/test_validate_acks.rb
+          npm --prefix web test
           node verification/test/sidebar-reload.mjs crates/assets/overrides/controllers/rooms_list_controller.js
           node verification/test/editor-preservation.mjs crates/assets/overrides/controllers/rooms_list_controller.js
           node verification/test/autocomplete-json.mjs crates/assets/overrides/lib/autocomplete/base_autocomplete_handler.js

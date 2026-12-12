@@ -1,5 +1,40 @@
 # Campfire voice latency
 
+## Automated device feedback test
+
+On macOS or Linux, connect one unlocked Android 15+ device with ADB. Use a private LAN.
+The host needs the server build prerequisites, JDK 21, the Android SDK, Python 3, Node and Chromium.
+The following commands use only the integration package and a temporary installation with two random-password accounts.
+HTTP stays on loopback via ADB reverse. The phone must reach the host's LAN IP over UDP.
+
+```sh
+npm --prefix web ci && npm --prefix web run build
+npm --prefix parity ci && (cd parity && npx playwright install chromium)
+CAMPFIRE_WEB_DIST="$PWD/web/dist" cargo build -p campfire
+(cd android && CAMPFIRE_TEST_MINIFIED=1 ./gradlew :app:assembleIntegration :app:assembleIntegrationAndroidTest)
+adb install -r android/app/build/outputs/apk/integration/app-integration.apk
+adb install -r android/app/build/outputs/apk/androidTest/integration/app-integration-androidTest.apk
+python3 -B android/benchmarks/voice/run.py "$LAN_IP" tmp/bench/device-run --cycles 20
+```
+
+Use a new output directory per run. `--lifecycle-only` skips Chromium and tone sampling.
+The lifecycle test uses the real microphone, exercises speaker and earpiece routing where available,
+background/foreground, stale notification actions, double stop and cancellation during startup.
+The separate measurement replaces microphone input with tones. No audio files are saved.
+Read `summary.json` for delay distributions, packet loss, concealment, jitter buffers and
+self-tone detections. The run fails on a returned sustained own tone, fewer than ten matches,
+less than 90% pulse delivery in either direction, or median latency outside 0–250 ms
+(`--max-median-ms` overrides the upper bound). This is a LAN regression check, not a WAN SLA.
+
+On a Xiaomi M2002J9G with Android 15, the pre-change medians were 170 ms web → phone and
+85 ms phone → web. Three post-change runs ranged from 108–169 ms and 81–87 ms respectively,
+with all eligible pulses matched. The two runs with self-tone detection reported no own tones.
+Android reported `VOICE_COMMUNICATION` and enabled hardware AEC. Its measured receive jitter
+buffer averaged 91–114 ms across the three runs. The spread does not establish a consistent
+latency improvement. Neither synthetic tones nor the AEC enable flag establish acoustic suppression.
+
+## Manual experiments
+
 Use an isolated Rust Campfire server, a voice-enabled room and separate test accounts
 for the physical Android phone and browser. Keep the hardware audio routes fixed between
 runs. For a local server, forward HTTP with `adb reverse` and advertise a UDP address the

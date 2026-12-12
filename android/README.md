@@ -58,8 +58,9 @@ The Compose scenarios exercise the foreground activity, document picker results,
 The instrumentation suite covers session cookies and sign-out, room history and pagination, text send and retry, attachment upload and download, Action Cable events, background notification controls and navigation, voice signaling, and native audio-only SDP generation.
 
 To exercise voice with release optimizations on a physical device, use a dedicated Rust test
-server and account with an accessible voice-enabled room. The test joins and leaves twice,
-checks mute and background operation and verifies that the server removes the participant.
+server and account with an accessible voice-enabled room. The test joins and leaves twice by default
+(`voiceCycles` accepts 2–20), checks mute, routing, stale notification actions, background operation,
+rapid cancellation and verifies that the activity survives and the server removes the participant.
 The integration APK uses a separate package from the installed app. Run the signaling fixture
 and the other UI tests in the regular integration build.
 
@@ -73,7 +74,9 @@ CAMPFIRE_TEST_MINIFIED=1 ./gradlew :app:connectedIntegrationAndroidTest \
 
 For a local test server, forward TCP signaling with ADB and advertise a UDP address the phone can reach.
 
-Use the [voice latency benchmark](benchmarks/voice/README.md) to compare WebRTC buffering and synthetic pulse delays on the physical phone and browser.
+Use the [automated feedback test](benchmarks/voice/README.md) to create the isolated server, run repeated calls and check for returned tones and latency in both directions. Only debug and integration builds accept HTTP loopback, including the minified integration variant.
+
+If the app disappears, capture `adb shell dumpsys activity exit-info chat.campfire` and the relevant timestamps from `adb logcat -b crash -d` before reinstalling. The call service attaches a non-identifying phase (`voice:offer`, `voice:answer`, `voice:connected` or `voice:dispose`) to Android's `ApplicationExitInfo` process state summary. No account, room, audio, SDP or token is included. Check the package and time: the integration runner intentionally stops `chat.campfire.integration` between runs.
 
 ## Behavior and limits
 

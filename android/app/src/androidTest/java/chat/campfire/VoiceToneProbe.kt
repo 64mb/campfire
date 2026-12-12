@@ -13,6 +13,7 @@ import kotlin.math.sin
 internal class VoiceToneProbe(private val run: String) {
     private var captureFrame = 0L
     private var receivingTone = false
+    private var ownToneFrames = 0
 
     fun configure(builder: JavaAudioDeviceModule.Builder) {
         builder.setAudioBufferCallback { buffer, format, channels, rate, size, captureTime ->
@@ -37,6 +38,9 @@ internal class VoiceToneProbe(private val run: String) {
             val data = ByteBuffer.wrap(samples.data).order(ByteOrder.nativeOrder()).asShortBuffer()
             val n = data.remaining() / samples.channelCount
             val coefficient = 2 * cos(2 * PI * INCOMING_HZ / samples.sampleRate)
+            val ownCoefficient = 2 * cos(2 * PI * OUTGOING_HZ / samples.sampleRate)
+            var own = 0.0
+            var ownPrevious = 0.0
             var power = 0.0
             var previous = 0.0
             var beforePrevious = 0.0
@@ -46,12 +50,18 @@ internal class VoiceToneProbe(private val run: String) {
                 val next = value + coefficient * previous - beforePrevious
                 beforePrevious = previous
                 previous = next
+                val ownNext = value + ownCoefficient * own - ownPrevious
+                ownPrevious = own
+                own = ownNext
             }
             val tonePower = previous * previous + beforePrevious * beforePrevious - coefficient * previous * beforePrevious
             val ratio = 2 * tonePower / (n * power)
             val detected = n > 0 && power / n > 90_000 && ratio > 0.55
             if (detected && !receivingTone) marker("rx")
             receivingTone = detected
+            val ownPower = own * own + ownPrevious * ownPrevious - ownCoefficient * own * ownPrevious
+            ownToneFrames = if (n > 0 && power / n > 90_000 && 2 * ownPower > 0.3 * n * power) ownToneFrames + 1 else 0
+            if (ownToneFrames == 3) marker("self")
         }
     }
 

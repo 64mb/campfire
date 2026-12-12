@@ -10,7 +10,7 @@ declare module "*overrides/voice_session.js" {
     url: string;
     name: string;
     status?: VoiceStatus;
-    managing?: boolean;
+    managing?: AbortController | null;
   }
 
   export interface Call {

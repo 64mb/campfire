@@ -157,18 +157,28 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     fault: Arc<AtomicBool>,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels());
+    let cushion = config.sample_rate() as usize / 50;
     device
         .build_output_stream(
             config.config(),
-            move |output: &mut [T], _| {
-                for frame in output.chunks_exact_mut(channels) {
-                    frame.fill(T::from_sample(play.pop().unwrap_or_default()));
-                }
-            },
+            move |output: &mut [T], _| fill_output(&mut play, output, channels, cushion),
             move |_| fault.store(true, Ordering::Release),
             None,
         )
         .map_err(|_| "Could not open the voice output device".into())
+}
+
+fn fill_output<T: SizedSample + FromSample<f32>>(play: &mut Consumer<f32>, output: &mut [T], channels: usize, cushion: usize) {
+    // keep the current callback's demand plus one frame, not the whole burst backlog
+    let discard = play.slots().saturating_sub(output.len() / channels + cushion);
+    if discard != 0
+        && let Ok(chunk) = play.read_chunk(discard)
+    {
+        chunk.commit_all();
+    }
+    for frame in output.chunks_exact_mut(channels) {
+        frame.fill(T::from_sample(play.pop().unwrap_or_default()));
+    }
 }
 
 struct Resampler {
@@ -200,6 +210,26 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaker_callback_trims_backlog_at_device_rate_and_fills_underrun_with_silence() {
+        let cushion = 44_100 / 50;
+        let (mut speaker, mut play) = RingBuffer::new(cushion * 3);
+        for value in [0.25, 0.5, 0.75] {
+            for _ in 0..cushion {
+                speaker.push(value).unwrap();
+            }
+        }
+        let mut output = vec![1.0; cushion * 2];
+        fill_output(&mut play, &mut output, 2, cushion);
+        assert!(output.iter().all(|sample| *sample == 0.5));
+        assert_eq!(play.slots(), cushion);
+        println!("44.1 kHz stereo callback first after 60ms burst={}, remaining={} samples", output[0], play.slots());
+        fill_output(&mut play, &mut output, 2, cushion);
+        assert!(output.iter().all(|sample| *sample == 0.75));
+        fill_output(&mut play, &mut output, 2, cushion);
+        assert!(output.iter().all(|sample| *sample == 0.0));
+    }
 
     #[test]
     fn capture_gate_rejects_all_device_buffers_older_than_unmute() {

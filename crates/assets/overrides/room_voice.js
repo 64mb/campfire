@@ -57,7 +57,7 @@ class RoomVoice extends VoiceSession {
     actions.append(this.join, this.mute, this.deafen, this.play, this.leave, this.manage, this.close)
     this.panel.append(this.title, this.status, this.participants, actions)
     this.panel.addEventListener("keydown", event => {
-      if (event.key === "Escape" && this.open) {
+      if (event.key === "Escape" && this.open && !this.call) {
         event.preventDefault()
         this.close.click()
       }
@@ -70,7 +70,6 @@ class RoomVoice extends VoiceSession {
     })
     document.addEventListener("turbo:load", () => this.mount())
     window.addEventListener("pageshow", () => this.mount())
-    this.start()
     this.mount()
   }
 
@@ -80,8 +79,12 @@ class RoomVoice extends VoiceSession {
 
   mount() {
     const marker = document.querySelector("[data-room-voice-url]")
-    if (this.call && this.call.user !== currentUser()) this.leaveCall("", false)
-    this.user = currentUser()
+    const user = currentUser()
+    if (this.user !== user) {
+      this.stop()
+      this.user = user
+    }
+    this.start()
     this.setRoom(marker ? { url: marker.dataset.roomVoiceUrl, name: marker.dataset.roomVoiceName } : null)
     if (!this.audio.isConnected) document.body.append(this.audio)
     if (!this.panel.isConnected) document.body.append(this.panel)

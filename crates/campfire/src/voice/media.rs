@@ -74,6 +74,17 @@ impl MediaServer {
                 _ = tokio::time::sleep_until(timeout.into()) => {}
             }
         }
+        self.remove_peers(|_| true);
+    }
+
+    fn remove_peers(&mut self, mut remove: impl FnMut(&Peer) -> bool) {
+        self.peers.retain_mut(|peer| {
+            if !remove(peer) {
+                return true;
+            }
+            peer.close(&self.socket);
+            false
+        });
     }
 
     fn handle_command(&mut self, command: Command) {
@@ -83,8 +94,9 @@ impl MediaServer {
                     return;
                 }
                 match self.prepare_join(identity, &sdp) {
-                    Ok((peer, joined)) => {
+                    Ok((mut peer, joined)) => {
                         if result.send(Ok(joined)).is_ok() {
+                            peer.drain(&self.socket, |_| {});
                             self.peers.push(peer);
                         }
                     }
@@ -94,11 +106,11 @@ impl MediaServer {
                 }
             }
             Command::Leave { identity, id, result } => {
-                self.peers.retain(|peer| peer.identity != identity || peer.id != id);
+                self.remove_peers(|peer| peer.identity == identity && peer.id == id);
                 let _ = result.send(());
             }
             Command::EvictRoom { room_id, result } => {
-                self.peers.retain(|peer| peer.identity.room_id != room_id);
+                self.remove_peers(|peer| peer.identity.room_id == room_id);
                 let _ = result.send(());
             }
             Command::IsJoined { identity, id, result } => {
@@ -119,7 +131,7 @@ impl MediaServer {
                 let _ = result.send(self.peers.iter().map(|peer| peer.identity).collect());
             }
             Command::Revoke { identities, result } => {
-                self.peers.retain(|peer| !identities.contains(&peer.identity));
+                self.remove_peers(|peer| identities.contains(&peer.identity));
                 let _ = result.send(());
             }
         }
@@ -176,56 +188,51 @@ impl MediaServer {
             return;
         };
         let input = Input::Receive(Instant::now(), packet);
-        if let Some(peer) = self.peers.iter_mut().find(|peer| peer.rtc.accepts(&input)) {
-            peer.handle_input(input);
+        if let Some(index) = self.peers.iter().position(|peer| peer.rtc.accepts(&input)) {
+            self.process_input(index, input);
         }
     }
 
     fn drive(&mut self, now: Instant) -> Instant {
-        let mut next = now + Duration::from_secs(1);
-        let mut audio = Vec::new();
-        for peer in &mut self.peers {
-            if peer.timeout <= now {
-                peer.handle_input(Input::Timeout(now));
+        for index in 0..self.peers.len() {
+            if self.peers[index].timeout <= now {
+                self.process_input(index, Input::Timeout(now));
             }
-            loop {
-                match peer.rtc.poll_output() {
-                    Ok(Output::Timeout(timeout)) => {
-                        peer.timeout = timeout;
-                        next = next.min(timeout);
-                        break;
-                    }
-                    Ok(Output::Transmit(packet)) => {
-                        let _ = self.socket.try_send_to(&packet.contents, packet.destination);
-                    }
-                    Ok(Output::Event(Event::MediaData(frame))) if frame.mid == peer.microphone => {
-                        audio.push((peer.identity.room_id, peer.slot, peer.timestamp(self.start, &frame), frame));
-                    }
-                    Ok(Output::Event(_)) => {}
-                    Err(_) => {
-                        peer.rtc.disconnect();
-                        break;
-                    }
-                }
-            }
+            let peer = &mut self.peers[index];
             if peer.rtc.is_connected() {
                 peer.has_connected = true;
                 peer.last_connected = now;
             }
         }
-        self.peers.retain(|peer| {
+        self.remove_peers(|peer| {
             let timeout = if peer.has_connected { ICE_DISCONNECT_TIMEOUT } else { HANDSHAKE_TIMEOUT };
-            peer.rtc.is_alive() && now.duration_since(peer.last_connected) < timeout
+            !peer.rtc.is_alive() || now.saturating_duration_since(peer.last_connected) >= timeout
         });
-        for (room_id, slot, timestamp, frame) in audio {
-            for peer in &mut self.peers {
-                if peer.identity.room_id == room_id && peer.slot != slot && peer.rtc.is_connected() {
-                    peer.forward(slot, timestamp, &frame);
-                    next = now;
+        self.peers.iter().map(|peer| peer.timeout).fold(now + Duration::from_secs(1), Instant::min).max(now + Duration::from_millis(1))
+    }
+
+    fn process_input(&mut self, index: usize, input: Input<'_>) {
+        let sender = &mut self.peers[index];
+        if sender.rtc.handle_input(input).is_err() {
+            sender.rtc.disconnect();
+            return;
+        }
+        let mut frames = Vec::new();
+        sender.drain(&self.socket, |frame| frames.push(frame));
+        if !sender.rtc.is_connected() {
+            return;
+        }
+        let room_id = sender.identity.room_id;
+        let slot = sender.slot;
+        // drain each downlink write before another mutation, without waiting for a timer tick
+        for frame in frames {
+            let timestamp = self.peers[index].timestamp(self.start, &frame);
+            for receiver in &mut self.peers {
+                if receiver.identity.room_id == room_id && receiver.slot != slot && receiver.rtc.is_connected() {
+                    receiver.forward(&self.socket, slot, timestamp, &frame);
                 }
             }
         }
-        next.max(now + Duration::from_millis(1))
     }
 }
 
@@ -249,9 +256,29 @@ fn validate_offer(offer: &SdpOffer) -> Result<(Mid, [Mid; ROOM_CAPACITY]), Voice
 }
 
 impl Peer {
-    fn handle_input(&mut self, input: Input<'_>) {
-        if self.rtc.handle_input(input).is_err() {
-            self.rtc.disconnect();
+    fn drain(&mut self, socket: &UdpSocket, mut audio: impl FnMut(MediaData)) {
+        loop {
+            match self.rtc.poll_output() {
+                Ok(Output::Timeout(timeout)) => {
+                    self.timeout = timeout;
+                    break;
+                }
+                Ok(Output::Transmit(packet)) => {
+                    let _ = socket.try_send_to(&packet.contents, packet.destination);
+                }
+                Ok(Output::Event(Event::MediaData(frame))) if frame.mid == self.microphone => audio(frame),
+                Ok(Output::Event(_)) => {}
+                Err(_) => {
+                    self.rtc.disconnect();
+                    break;
+                }
+            }
+        }
+    }
+
+    fn close(&mut self, socket: &UdpSocket) {
+        if self.rtc.is_alive() && self.rtc.close().is_ok() {
+            self.drain(socket, |_| {});
         }
     }
 
@@ -270,7 +297,7 @@ impl Peer {
         arrival
     }
 
-    fn forward(&mut self, slot: usize, timestamp: u64, frame: &MediaData) {
+    fn forward(&mut self, socket: &UdpSocket, slot: usize, timestamp: u64, frame: &MediaData) {
         let Some(writer) = self.rtc.writer(self.downlinks[slot]) else {
             return;
         };
@@ -280,6 +307,7 @@ impl Peer {
         let time = timestamp.max(self.last_downlink_time[slot] + 21);
         if writer.write(pt, frame.network_time, MediaTime::from_micros(time), frame.data.clone()).is_ok() {
             self.last_downlink_time[slot] = time;
+            self.drain(socket, |_| {});
         }
     }
 }
@@ -318,29 +346,38 @@ mod tests {
         }
 
         async fn pump(&mut self) {
-            self.pump_dropping_rtp(false).await;
+            self.pump_with_rtp_action(RtpAction::Send).await;
         }
 
-        async fn pump_dropping_rtp(&mut self, drop_rtp: bool) -> bool {
+        async fn pump_with_rtp_action(&mut self, action: RtpAction) -> bool {
             self.rtc.handle_input(Input::Timeout(Instant::now())).unwrap();
-            let dropped = self.drain(drop_rtp).await;
+            let acted = self.drain(action).await;
             let mut buffer = [0; MAX_DATAGRAM_BYTES];
             while let Ok((size, source)) = self.socket.try_recv_from(&mut buffer) {
                 let packet = Receive::new(Protocol::Udp, source, self.socket.local_addr().unwrap(), &buffer[..size]).unwrap();
                 self.rtc.handle_input(Input::Receive(Instant::now(), packet)).unwrap();
-                self.drain(false).await;
+                self.drain(RtpAction::Send).await;
             }
-            dropped
+            acted
         }
 
-        async fn drain(&mut self, drop_rtp: bool) -> bool {
-            let mut dropped = false;
+        async fn drain(&mut self, action: RtpAction) -> bool {
+            let mut acted = false;
             loop {
                 match self.rtc.poll_output().unwrap() {
                     Output::Transmit(packet) => {
-                        if drop_rtp && !dropped && is_rtp_packet(&packet.contents) {
-                            dropped = true;
-                            continue;
+                        if !acted && is_rtp_packet(&packet.contents) {
+                            match action {
+                                RtpAction::Drop => {
+                                    acted = true;
+                                    continue;
+                                }
+                                RtpAction::Replay => {
+                                    acted = true;
+                                    self.socket.send_to(&packet.contents, packet.destination).await.unwrap();
+                                }
+                                RtpAction::Send => {}
+                            }
                         }
                         self.socket.send_to(&packet.contents, packet.destination).await.unwrap();
                     }
@@ -349,7 +386,7 @@ mod tests {
                     Output::Timeout(_) => break,
                 }
             }
-            dropped
+            acted
         }
 
         fn send_audio(&mut self, millis: u64) {
@@ -357,6 +394,12 @@ mod tests {
             let pt = writer.payload_params().next().unwrap().pt();
             writer.write(pt, Instant::now(), MediaTime::from_millis(millis), OPUS_SILENCE).unwrap();
         }
+    }
+
+    enum RtpAction {
+        Send,
+        Drop,
+        Replay,
     }
 
     fn is_rtp_packet(packet: &[u8]) -> bool {
@@ -406,14 +449,18 @@ mod tests {
         for frame in 0..frame_count {
             sender.send_audio(frame * 20);
             second_sender.send_audio(frame * 20);
-            sender.pump().await;
+            if frame == 0 {
+                assert!(sender.pump_with_rtp_action(RtpAction::Replay).await, "test must replay an encrypted RTP datagram");
+            } else {
+                sender.pump().await;
+            }
             second_sender.pump().await;
             listener.pump().await;
             other_room.pump().await;
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         tokio::time::timeout(Duration::from_secs(1), async {
-            while listener.received.len() < 2 * frame_count as usize {
+            while listener.received.len() < 2 * frame_count as usize || second_sender.received.len() < frame_count as usize {
                 sender.pump().await;
                 second_sender.pump().await;
                 listener.pump().await;
@@ -431,16 +478,25 @@ mod tests {
         }
         assert!(sender.received.iter().all(|frame| frame.mid == sender.downlinks[second_joined.slot]));
         assert!(second_sender.received.iter().all(|frame| frame.mid == second_sender.downlinks[joined.slot]));
+        assert_eq!(second_sender.received.len(), frame_count as usize);
         assert!(other_room.received.is_empty());
         assert_eq!(voice.participants(1).await.unwrap().len(), 3);
 
         voice.revoke(vec![Identity { room_id: 1, user_id: 1, session_id: 11 }]).await.unwrap();
         assert_eq!(voice.participants(1).await.unwrap().len(), 2);
         assert_eq!(voice.participants(2).await.unwrap().len(), 1);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while sender.rtc.is_alive() {
+                sender.pump().await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a revoked client should receive a transport shutdown");
     }
 
     #[tokio::test]
-    async fn emits_audio_after_a_dropped_rtp_packet_within_250ms() {
+    async fn emits_buffered_audio_after_a_dropped_rtp_packet_within_250ms() {
         let address = LOOPBACK.parse().unwrap();
         let voice = Voice::bind(address, address).await.unwrap();
         let (mut sender, _) = Client::join(&voice, 1, 1).await;
@@ -471,18 +527,23 @@ mod tests {
         .expect("initial RTP frame should arrive");
 
         sender.send_audio(20);
-        assert!(sender.pump_dropping_rtp(true).await, "test must drop an outgoing RTP packet");
-        sender.send_audio(40);
-        sender.pump().await;
+        assert!(sender.pump_with_rtp_action(RtpAction::Drop).await, "test must drop an outgoing RTP packet");
+        for timestamp in [40, 60, 80] {
+            sender.send_audio(timestamp);
+            sender.pump().await;
+        }
 
         tokio::time::timeout(Duration::from_millis(250), async {
-            while listener.received.len() < 2 {
+            while listener.received.len() < 4 {
                 sender.pump().await;
                 listener.pump().await;
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .expect("audio after the RTP gap should be emitted within 250ms");
+        .expect("all buffered frames after the RTP gap should be emitted within 250ms");
+        let first = listener.received[0].time.as_micros();
+        let offsets: Vec<_> = listener.received.iter().map(|frame| frame.time.as_micros() - first).collect();
+        assert_eq!(offsets, [0, 40_000, 60_000, 80_000]);
     }
 }

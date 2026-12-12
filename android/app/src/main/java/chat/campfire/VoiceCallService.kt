@@ -1,5 +1,6 @@
 package chat.campfire
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -36,6 +37,7 @@ import java.io.IOException
 
 internal data class VoiceCall(
     val room: Room,
+    val generation: Int,
     val connected: Boolean = false,
     val muted: Boolean = false,
     val participants: List<VoiceParticipant> = emptyList(),
@@ -46,6 +48,7 @@ internal class VoiceCallService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var engine: VoicePeer? = null
     private var foreground = false
+    private var pendingStart: Int? = null
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var output: VoiceOutputController? = null
     private var routeTimeout: Job? = null
@@ -57,15 +60,22 @@ internal class VoiceCallService : Service() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { output?.refresh() }
     }
 
+    private fun recordPhase(phase: String?) {
+        // Android attaches this non-identifying marker to [ApplicationExitInfo] even on a native abort
+        runCatching { getSystemService(ActivityManager::class.java).setProcessStateSummary(phase?.toByteArray()) }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val call = mutableCall.value
         when {
+            call == null -> stopSelf(startId)
+            intent?.action == LEAVE && intent.getIntExtra(GENERATION, -1) != call.generation -> Unit
             intent?.action == LEAVE && foreground -> stopSelf()
-            call == null -> stopSelf()
             engine != null -> Unit
             else -> {
+                pendingStart = call.generation
                 val manager = getSystemService(NotificationManager::class.java)
                 manager.createNotificationChannel(
                     NotificationChannel(CHANNEL, getString(R.string.voice_title), NotificationManager.IMPORTANCE_LOW)
@@ -77,6 +87,7 @@ internal class VoiceCallService : Service() {
                         stopSelf()
                     } else {
                         val peer = VoicePeer(this)
+                        pendingStart = null
                         engine = peer
                         scope.launch(start = CoroutineStart.UNDISPATCHED) { runCall(call, peer) }
                     }
@@ -100,6 +111,7 @@ internal class VoiceCallService : Service() {
             val roomId = call.room.id
             val status = client.voiceStatus(roomId)
             if (!status.available || !status.enabled) throw ApiFailure(R.string.voice_unavailable)
+            recordPhase("voice:offer")
             val offer = peer.offer(status.iceServers)
             startOutputRouting()
             // keep the returned peer identifier for cleanup if the user leaves during signaling
@@ -107,11 +119,13 @@ internal class VoiceCallService : Service() {
                 client.joinVoice(roomId, offer).also { peerId = it.id }
             }
             currentCoroutineContext().ensureActive()
+            recordPhase("voice:answer")
             peer.answer(joined.sdp, joined.slot)
             val state = withTimeoutOrNull(20_000) {
                 peer.state.first { it == VoicePeerState.Connected || it == VoicePeerState.Failed || it == VoicePeerState.Closed }
             }
             if (state != VoicePeerState.Connected) throw ApiFailure(R.string.voice_failed)
+            recordPhase("voice:connected")
             mutableCall.value = mutableCall.value?.copy(connected = true)
             coroutineScope {
                 launch {
@@ -154,16 +168,17 @@ internal class VoiceCallService : Service() {
             }
         } finally {
             try {
-                runCatching { peer.close() }
-                stopOutputRouting()
+                closeMedia()
                 withContext(NonCancellable) {
                     val id = peerId
                     if (client != null && id != null) runCatching { client.leaveVoice(call.room.id, id) }
                 }
             } finally {
                 client?.deactivate()
-                mutableCall.value = null
-                stopSelf()
+                if (mutableCall.value?.generation == call.generation) {
+                    mutableCall.value = null
+                    stopSelf()
+                }
             }
         }
     }
@@ -212,26 +227,33 @@ internal class VoiceCallService : Service() {
         val show = Intent(this, MainActivity::class.java)
             .putExtra(BackgroundMessagingService.ROOM_ID, call.room.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val leave = Intent(this, VoiceCallService::class.java).setAction(LEAVE)
+        val leave = Intent(this, VoiceCallService::class.java).setAction(LEAVE).putExtra(GENERATION, call.generation)
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.voice_title))
             .setContentText(call.room.name)
             .setContentIntent(PendingIntent.getActivity(this, NOTIFICATION, show, flags))
-            .addAction(Notification.Action.Builder(null, getString(R.string.voice_leave), PendingIntent.getService(this, NOTIFICATION, leave, flags)).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.voice_leave), PendingIntent.getService(this, call.generation, leave, flags)).build())
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .build()
     }
 
+    private fun closeMedia() {
+        val peer = engine ?: return
+        engine = null
+        recordPhase("voice:dispose")
+        stopOutputRouting()
+        runCatching { peer.close() }
+        recordPhase(null)
+    }
+
     override fun onDestroy() {
         activeService = null
-        // cancel the call coroutine before disposing its native peer
         scope.cancel()
-        runCatching { engine?.close() }
-        stopOutputRouting()
-        if (engine == null) mutableCall.value = null
+        closeMedia()
+        if (pendingStart != null && pendingStart == mutableCall.value?.generation) mutableCall.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -245,6 +267,8 @@ internal class VoiceCallService : Service() {
         private const val CHANNEL = "voice_calls"
         private const val NOTIFICATION = 4100
         private const val LEAVE = "chat.campfire.voice.LEAVE"
+        private const val GENERATION = "chat.campfire.voice.GENERATION"
+        private var generation = android.os.SystemClock.elapsedRealtime().toInt()
         private var activeService: VoiceCallService? = null
         private var stopRequested = false
         private val mutableCall = MutableStateFlow<VoiceCall?>(null)
@@ -255,7 +279,7 @@ internal class VoiceCallService : Service() {
         fun join(context: Context, room: Room) {
             if (mutableCall.value != null) return
             stopRequested = false
-            mutableCall.value = VoiceCall(room)
+            mutableCall.value = VoiceCall(room, ++generation)
             mutableError.value = null
             try {
                 ContextCompat.startForegroundService(context, Intent(context, VoiceCallService::class.java))

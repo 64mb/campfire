@@ -789,7 +789,7 @@ impl Desktop {
                 if ui.button("Leave call").icon(IconName::LogOut).disabled(call.leaving()).clicked() {
                     call.leave();
                 }
-            } else if ui.button("Join voice").icon(IconName::Headphones).disabled(locked).clicked() {
+            } else if ui.button("Join voice muted").icon(IconName::Headphones).disabled(locked).clicked() {
                 self.run(Command::JoinVoice(room));
             }
         });

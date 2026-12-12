@@ -1,5 +1,6 @@
 package chat.campfire
 
+import android.media.AudioDeviceInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,6 +68,28 @@ class VoiceOutputTest {
         devices.activeId = headset.id
         controller.refresh()
         assertEquals(headset.id, state.activeId)
+    }
+
+    @Test
+    fun bluetoothMediaProfileIsNotACallOutput() {
+        assertNull(voiceOutputKind(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertEquals(VoiceOutputKind.Bluetooth, voiceOutputKind(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertEquals(VoiceOutputKind.Bluetooth, voiceOutputKind(AudioDeviceInfo.TYPE_BLE_HEADSET))
+    }
+
+    @Test
+    fun expiredPendingRouteClearsOverrideButAnActiveRouteDoesNot() {
+        devices.applyImmediately = false
+        assertTrue(controller.select(headset.id))
+        assertFalse(controller.expire(speaker.id))
+        assertTrue(controller.expire(headset.id))
+        assertNull(state.selectedId)
+        assertEquals(1, devices.clears)
+        devices.applyImmediately = true
+        assertTrue(controller.select(headset.id))
+        assertFalse(controller.expire(headset.id))
+        assertEquals(headset.id, state.activeId)
+        assertEquals(1, devices.clears)
     }
 
     @Test

@@ -1,10 +1,14 @@
 package chat.campfire
 
 import android.Manifest
+import android.media.AudioManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -29,6 +33,29 @@ class VoicePeerIntegrationTest {
             }
             runBlocking { withTimeout(10_000) { VoiceCallService.call.first { it == null } } }
             assertNull(VoiceCallService.error.value)
+        }
+    }
+
+    @Test fun closingDuringOfferCancelsItAndRestoresAudioMode() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        withContext(Dispatchers.Main) {
+            val audio = context.getSystemService(AudioManager::class.java)
+            val previousMode = audio.mode
+            val peer = VoicePeer(context)
+            val offer = async(start = CoroutineStart.UNDISPATCHED) {
+                peer.offer(emptyList())
+            }
+            peer.close()
+            withTimeout(2_000) { offer.join() }
+            assertTrue(offer.isCancelled)
+            assertEquals(VoicePeerState.Closed, peer.state.value)
+            assertEquals(previousMode, audio.mode)
+            try {
+                peer.answer("", 0)
+                throw AssertionError("Closed voice peer accepted an answer")
+            } catch (_: CancellationException) {
+                // reject the answer before touching the disposed connection
+            }
         }
     }
 

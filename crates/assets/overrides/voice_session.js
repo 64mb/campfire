@@ -4,6 +4,20 @@ const CONNECT_TIMEOUT = 12000
 const REQUEST_TIMEOUT = 8000
 const RECONNECT_LIMIT = 3
 const RECOVERY_TIMEOUT = 30000
+const signaling = new Map()
+
+// serialize admission and release even across a remount of [VoiceSession]
+function signalRoom(call, operation) {
+  const key = JSON.stringify([call.room.url, call.user])
+  const previous = signaling.get(key)
+  const result = previous ? previous.then(operation) : operation()
+  const settled = result.catch(() => {})
+  signaling.set(key, settled)
+  settled.then(() => {
+    if (signaling.get(key) === settled) signaling.delete(key)
+  })
+  return result
+}
 
 export function text(english, russian) {
   return document.documentElement.lang === "ru" ? russian : english
@@ -18,7 +32,7 @@ class VoiceHttpError extends Error {
 
 async function request(url, method = "GET", data, { controller = new AbortController(), ...options } = {}) {
   const hasBody = data !== undefined
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
+  const timeout = setTimeout(() => controller.abort(new DOMException("Voice request timed out", "TimeoutError")), REQUEST_TIMEOUT)
   try {
     const response = await fetch(url, {
       ...options,
@@ -102,7 +116,18 @@ export class VoiceSession {
       if (!document.hidden) this.refresh()
     }, { signal })
     window.addEventListener("online", () => {
-      if (this.call?.phase === "reconnecting") this.scheduleReconnect(this.call, 0)
+      const call = this.call
+      if (call?.phase === "reconnecting" && !call.retrying) {
+        if (call.connection?.pc.connectionState === "connected") {
+          // local ICE can still look connected after the server evicted this peer
+          call.connection.verifying = true
+          call.room.poll?.abort()
+          call.room.poll = null
+          this.scheduleReconnect(call, REQUEST_TIMEOUT)
+        } else {
+          this.scheduleReconnect(call, 0)
+        }
+      }
       this.refresh()
     }, { signal })
     window.addEventListener("offline", () => {
@@ -121,9 +146,13 @@ export class VoiceSession {
     this.lifecycle?.abort()
     this.lifecycle = null
     clearInterval(this.pollTimer)
+    this.cancelRoomRequests(this.call?.room)
+    this.cancelRoomRequests(this.room)
     this.leaveCall("", false)
-    this.room?.poll?.abort()
     this.room = null
+    this.noticeRoom = null
+    this.notice = ""
+    this.open = false
     this.audio.remove()
   }
 
@@ -150,6 +179,11 @@ export class VoiceSession {
     this.onFocusPanel()
   }
 
+  cancelRoomRequests(room) {
+    room?.poll?.abort()
+    room?.managing?.abort()
+  }
+
   async refreshRoom(room) {
     if (room.poll || room.managing) return
     const poll = new AbortController()
@@ -167,23 +201,29 @@ export class VoiceSession {
           this.leaveCall(text("Voice was turned off or became unavailable.", "Голосовой чат выключен или недоступен."))
           return
         }
-        if (peerId !== undefined && call.connection?.id === peerId && status.peer_active === false) {
-          this.leaveCall(text("Your voice connection was closed.", "Соединение с голосовым чатом закрыто."))
-          return
+        if (peerId !== undefined && call.connection?.id === peerId) {
+          if (call.connection.verifying) {
+            call.connection.verifying = false
+            if (status.peer_active === false) this.scheduleReconnect(call, 0)
+            else this.connectionChanged(call, call.connection)
+          } else if (status.peer_active === false) {
+            this.leaveCall(text("Your voice connection was closed.", "Соединение с голосовым чатом закрыто."))
+            return
+          }
         }
         const volume = this.remoteVolume(call)
         for (const remote of call.connection?.audio.values() ?? []) {
-          remote.volume = volume
+          remote.element.volume = volume
         }
       }
     } catch (error) {
-      if (accessRevoked(error)) {
+      if (!poll.signal.aborted && accessRevoked(error)) {
         room.status = null
         if (this.call?.room === room) this.leaveCall(voiceError(error))
       }
     } finally {
       if (room.poll === poll) room.poll = null
-      this.render()
+      if (!poll.signal.aborted) this.render()
     }
   }
 
@@ -196,20 +236,28 @@ export class VoiceSession {
     const room = this.call?.room ?? this.room
     if (!room?.status?.can_manage || room.managing) return
     const enabled = !room.status.enabled
-    room.managing = true
+    const controller = new AbortController()
+    room.managing = controller
     room.poll?.abort()
+    room.poll = null
     this.notice = ""
     this.render()
     try {
-      await request(room.url, "PATCH", { enabled })
+      await request(room.url, "PATCH", { enabled }, { controller })
+      if (controller.signal.aborted) return
       room.status = { ...room.status, enabled }
       if (!enabled && this.call?.room === room) this.leaveCall(text("Voice was turned off.", "Голосовой чат выключен."))
     } catch (error) {
-      this.notice = accessRevoked(error) ? voiceError(error) : text("Could not change the voice setting.", "Не удалось изменить настройку голосового чата.")
+      if (controller.signal.aborted && controller.signal.reason?.name !== "TimeoutError") return
+      if (this.room === room || this.call?.room === room) {
+        this.notice = accessRevoked(error) ? voiceError(error) : text("Could not change the voice setting.", "Не удалось изменить настройку голосового чата.")
+      }
     } finally {
-      room.managing = false
-      this.refreshRoom(room)
-      this.render()
+      room.managing = null
+      if (this.room === room || this.call?.room === room) {
+        this.refreshRoom(room)
+        this.render()
+      }
     }
   }
 
@@ -242,7 +290,8 @@ export class VoiceSession {
       track.addEventListener("ended", () => {
         if (this.call === call) this.leaveCall(text("Your microphone disconnected.", "Микрофон отключился."))
       }, { once: true })
-      if (track.getCapabilities?.().echoCancellation?.includes("all")) {
+      const echoCancellation = track.getCapabilities?.()?.echoCancellation
+      if (Array.isArray(echoCancellation) && echoCancellation.includes("all")) {
         await track.applyConstraints({ ...audio, echoCancellation: { exact: "all" } }).catch(() => {})
         if (this.call !== call) return
       }
@@ -264,31 +313,41 @@ export class VoiceSession {
       pc.addEventListener("track", event => {
         const slot = slots.indexOf(event.transceiver)
         if (slot < 0 || !this.isCurrent(call, connection) || slot === connection.slot) return
-        const remote = document.createElement("audio")
-        remote.autoplay = true
-        remote.setAttribute("playsinline", "")
-        remote.muted = call.deafened
-        remote.volume = this.remoteVolume(call)
-        remote.srcObject = new MediaStream([event.track])
-        this.audio.append(remote)
+        const previous = connection.audio.get(slot)
+        if (previous?.track === event.track) return
+        if (previous) this.removeRemote(previous)
+        const element = document.createElement("audio")
+        element.setAttribute("playsinline", "")
+        element.muted = call.deafened
+        element.volume = this.remoteVolume(call)
+        element.srcObject = new MediaStream([event.track])
+        const remote = { element, track: event.track, listeners: new AbortController() }
         connection.audio.set(slot, remote)
-        event.track.addEventListener("unmute", () => this.playRemote(call, connection, remote))
+        this.audio.append(element)
+        event.track.addEventListener("unmute", () => {
+          if (element.paused) this.playRemote(call, connection, remote)
+        }, { signal: remote.listeners.signal })
         this.playRemote(call, connection, remote)
-      })
-      pc.addEventListener("connectionstatechange", () => this.connectionChanged(call, connection))
+      }, { signal: connection.abort.signal })
+      pc.addEventListener("connectionstatechange", () => this.connectionChanged(call, connection), { signal: connection.abort.signal })
       await pc.setLocalDescription(await pc.createOffer())
       await waitForIce(pc, connection.abort.signal)
       if (!this.isCurrent(call, connection)) return
 
-      // keep reading the response after leaving so a late [peer.id] can still be removed
-      const peer = await request(`${call.room.url}/join`, "POST", { sdp: pc.localDescription.sdp })
-      if (!this.isCurrent(call, connection)) {
-        this.release(call.room, peer.id)
-        return
-      }
-      connection.id = peer.id
-      connection.slot = peer.slot
-      call.peerToRelease = undefined
+      const peer = await signalRoom(call, async () => {
+        if (!this.isCurrent(call, connection)) return
+        // keep reading the response after leaving so a late [peer.id] can still be removed
+        const peer = await request(`${call.room.url}/join`, "POST", { sdp: pc.localDescription.sdp })
+        if (!this.isCurrent(call, connection)) {
+          await this.release(call.room, peer.id)
+          return
+        }
+        connection.id = peer.id
+        connection.slot = peer.slot
+        call.peerToRelease = undefined
+        return peer
+      })
+      if (!peer || !this.isCurrent(call, connection)) return
       await pc.setRemoteDescription({ type: "answer", sdp: peer.sdp })
       if (!this.isCurrent(call, connection)) return
       connection.deadline = setTimeout(() => this.scheduleReconnect(call, 0), CONNECT_TIMEOUT)
@@ -308,6 +367,7 @@ export class VoiceSession {
   connectionChanged(call, connection) {
     if (!this.isCurrent(call, connection)) return
     if (connection.pc.connectionState === "connected") {
+      if (connection.verifying) return
       clearTimeout(call.reconnect)
       clearTimeout(connection.deadline)
       clearTimeout(call.recoveryDeadline)
@@ -373,18 +433,25 @@ export class VoiceSession {
       connection.abort.abort()
       clearTimeout(connection.deadline)
       connection.pc.close()
-      for (const remote of connection.audio.values()) {
-        remote.pause()
-        remote.srcObject = null
-        remote.remove()
-      }
+      for (const remote of connection.audio.values()) this.removeRemote(remote)
+      connection.audio.clear()
       if (connection.id !== undefined) call.peerToRelease = connection.id
     }
 
     const id = call.peerToRelease
-    if (id !== undefined && await this.release(call.room, id) && call.peerToRelease === id) {
-      call.peerToRelease = undefined
+    if (id !== undefined) {
+      call.releasing ??= signalRoom(call, async () => {
+        if (await this.release(call.room, id)) call.peerToRelease = undefined
+      }).finally(() => { call.releasing = null })
+      await call.releasing
     }
+  }
+
+  removeRemote(remote) {
+    remote.listeners.abort()
+    remote.element.pause()
+    remote.element.srcObject = null
+    remote.element.remove()
   }
 
   leaveCall(notice = "", update = true) {
@@ -394,7 +461,8 @@ export class VoiceSession {
     clearTimeout(call.reconnect)
     clearTimeout(call.recoveryDeadline)
     this.closeConnection(call)
-    if (this.room !== call.room) call.room.poll?.abort()
+    call.room.poll?.abort()
+    call.room.poll = null
     call.stream?.getTracks().forEach(track => track.stop())
     this.notice = notice
     this.noticeRoom = notice && this.room?.url !== call.room.url ? call.room : null
@@ -422,7 +490,7 @@ export class VoiceSession {
     for (const track of call.stream?.getAudioTracks() ?? []) {
       track.enabled = !call.muted && !call.deafened && call.phase !== "reconnecting"
     }
-    for (const remote of call.connection?.audio.values() ?? []) remote.muted = call.deafened
+    for (const remote of call.connection?.audio.values() ?? []) remote.element.muted = call.deafened
     this.render()
   }
 
@@ -436,9 +504,9 @@ export class VoiceSession {
   async playRemote(call, connection, remote) {
     if (!this.isCurrent(call, connection) || call.deafened) return
     try {
-      await remote.play()
+      await remote.element.play()
     } catch (error) {
-      if (this.isCurrent(call, connection) && error.name === "NotAllowedError") {
+      if (this.isCurrent(call, connection) && !remote.listeners.signal.aborted && error.name === "NotAllowedError") {
         connection.playBlocked = true
         this.render()
       }

@@ -41,7 +41,10 @@ export function VoiceControls(props: VoiceControlsProps) {
     () => ({ roomId: props.roomId, name: props.roomName, userId: props.userId }),
     current => {
       const user = String(current.userId);
-      if (session.user !== undefined && session.user !== user) session.leaveCall("", false);
+      if (session.user !== undefined && session.user !== user) {
+        session.stop();
+        session.start();
+      }
       session.user = user;
       session.setRoom(current.roomId === undefined ? null : {
         url: `/rooms/${current.roomId}/voice`,
@@ -156,7 +159,7 @@ export function VoiceControls(props: VoiceControlsProps) {
               </Show>
               <Show when={status()?.can_manage && !state().noticeRoom && (!call() || state().room === room())}>
                 <Button type="button" variant="outline"
-                  disabled={room()?.managing || (!status()?.enabled && !status()?.available)}
+                  disabled={Boolean(room()?.managing) || (!status()?.enabled && !status()?.available)}
                   onClick={() => session.toggleRoom()}
                 >
                   <Icon name={status()?.enabled ? "micOff" : "mic"} />
