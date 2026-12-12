@@ -202,13 +202,15 @@ export class VoiceSession {
           return
         }
         if (peerId !== undefined && call.connection?.id === peerId) {
-          if (call.connection.verifying) {
+          if (status.peer_active === false && call.phase === "reconnecting") {
             call.connection.verifying = false
-            if (status.peer_active === false) this.scheduleReconnect(call, 0)
-            else this.connectionChanged(call, call.connection)
+            this.scheduleReconnect(call, 0)
           } else if (status.peer_active === false) {
             this.leaveCall(text("Your voice connection was closed.", "Соединение с голосовым чатом закрыто."))
             return
+          } else if (call.connection.verifying) {
+            call.connection.verifying = false
+            this.connectionChanged(call, call.connection)
           }
         }
         const volume = this.remoteVolume(call)

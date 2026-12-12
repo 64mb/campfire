@@ -40,6 +40,35 @@ fn early_forty_ms_packet_preserves_the_previous_playout_tick() {
 }
 
 #[test]
+fn shorter_packet_keeps_the_unplayed_tail_of_a_long_packet() {
+    let mut mixer = Mixer::new().unwrap();
+    let now = Instant::now();
+    mixer.enqueue(0, &[0.25; FRAME * 3], now);
+    assert_eq!(mixer.frame(now), [0.25; FRAME]);
+    mixer.enqueue(0, &[0.5; FRAME], now + FRAME_TIME);
+    for (tick, value) in [0.25, 0.25, 0.5].into_iter().enumerate() {
+        assert_eq!(mixer.frame(now + FRAME_TIME * (tick as u32 + 1)), [value; FRAME]);
+    }
+    for _ in 0..20 {
+        mixer.enqueue(1, &[0.5; FRAME * 6], now);
+    }
+    assert!(mixer.queues[1].len() <= 7 * FRAME);
+}
+
+#[test]
+fn maximum_packet_followed_by_forty_ms_allows_one_tick_of_scheduling_slack() {
+    let mut mixer = Mixer::new().unwrap();
+    let now = Instant::now();
+    mixer.enqueue(0, &[0.25; FRAME * 6], now);
+    assert_eq!(mixer.frame(now + FRAME_TIME), [0.25; FRAME]);
+    mixer.enqueue(0, &[0.5; FRAME * 2], now + FRAME_TIME);
+    for tick in 1..=7 {
+        let expected = if tick <= 5 { 0.25 } else { 0.5 };
+        assert_eq!(mixer.frame(now + FRAME_TIME * (tick + 1)), [expected; FRAME]);
+    }
+}
+
+#[test]
 fn one_long_opus_packet_is_not_a_burst_of_late_packets() {
     let mut mixer = Mixer::new().unwrap();
     let now = Instant::now();

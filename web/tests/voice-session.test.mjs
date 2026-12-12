@@ -266,7 +266,7 @@ test("a short offline/online transition does not replace a still-connected peer"
   assert.equal(pcs.length, 1)
 })
 
-test("online recovery replaces a locally connected peer lost by the server", async t => {
+for (const state of ["connected", "disconnected"]) test(`online recovery replaces a ${state} peer lost by the server`, async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] })
   let missing = false
   const { makeSession, pcs, window } = setup(t, {
@@ -276,6 +276,7 @@ test("online recovery replaces a locally connected peer lost by the server", asy
   await session.joinRoom()
   await flush()
   window.dispatchEvent(new Event("offline"))
+  if (state === "disconnected") pcs[0].changeState(state)
   missing = true
   window.dispatchEvent(new Event("online"))
   await flush()

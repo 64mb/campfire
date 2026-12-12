@@ -369,6 +369,7 @@ struct Mixer {
     decoders: Vec<Decoder>,
     queues: [VecDeque<f32>; SLOTS],
     expires: [Option<Instant>; SLOTS],
+    long_packet_tail: [usize; SLOTS],
 }
 
 impl Mixer {
@@ -377,7 +378,12 @@ impl Mixer {
             .map(|_| Decoder::new(RATE, Channels::Mono))
             .collect::<std::result::Result<_, _>>()
             .map_err(|_| "Could not initialize the voice decoder")?;
-        Ok(Self { decoders, queues: std::array::from_fn(|_| VecDeque::with_capacity(PLAYOUT_BUFFER)), expires: [None; SLOTS] })
+        Ok(Self {
+            decoders,
+            queues: std::array::from_fn(|_| VecDeque::with_capacity(PLAYOUT_BUFFER)),
+            expires: [None; SLOTS],
+            long_packet_tail: [0; SLOTS],
+        })
     }
 
     fn receive(&mut self, slot: usize, packet: &[u8], now: Instant) {
@@ -391,18 +397,22 @@ impl Mixer {
         if self.expires[slot].is_some_and(|deadline| now >= deadline) {
             self.queues[slot].clear();
             self.expires[slot] = None;
+            self.long_packet_tail[slot] = 0;
         }
     }
 
     fn enqueue(&mut self, slot: usize, samples: &[f32], now: Instant) {
         self.expire(slot, now);
         // bound burst backlog without clipping a single long Opus packet (up to 120 ms)
-        let packet_time = FRAME_TIME * samples.len().div_ceil(FRAME) as u32;
-        self.expires[slot] = Some(now + PLAYOUT_MAX_IDLE.max(packet_time + FRAME_TIME));
         let queue = &mut self.queues[slot];
-        let discard = (queue.len() + samples.len()).saturating_sub(PLAYOUT_BUFFER.max(samples.len() + FRAME));
+        let tail = &mut self.long_packet_tail[slot];
+        let limit = PLAYOUT_BUFFER.max(samples.len() + FRAME.max(*tail)).min(7 * FRAME);
+        let discard = (queue.len() + samples.len()).saturating_sub(limit);
         queue.drain(..discard);
         queue.extend(samples);
+        *tail = if samples.len() > FRAME { queue.len() } else { tail.saturating_sub(discard) };
+        let duration = FRAME_TIME * queue.len().div_ceil(FRAME) as u32;
+        self.expires[slot] = Some(now + PLAYOUT_MAX_IDLE.max(duration + FRAME_TIME));
     }
 
     fn frame(&mut self, now: Instant) -> [f32; FRAME] {
@@ -413,6 +423,7 @@ impl Mixer {
             let queue = &mut self.queues[slot];
             if queue.len() >= FRAME {
                 speaking += 1;
+                self.long_packet_tail[slot] = self.long_packet_tail[slot].saturating_sub(FRAME);
                 for (sum, sample) in frame.iter_mut().zip(queue.drain(..FRAME)) {
                     *sum += sample;
                 }
