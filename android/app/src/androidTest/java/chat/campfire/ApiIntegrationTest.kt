@@ -3,6 +3,7 @@ package chat.campfire
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,12 +23,16 @@ class ApiIntegrationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test fun repeatedDeactivationCancelsAnInFlightHttpsRequest() = runBlocking {
-        MockWebServer().use { server ->
-            val client = Api(server.startLoopback(), SessionStore(context))
-            server.enqueue(MockResponse().setHeadersDelay(5, TimeUnit.SECONDS).setBody("{}"))
-            val pending = async(Dispatchers.IO) { runCatching { client.request("/api/v1/me") } }
+        TestCampfireServer(tls = true).use { server ->
+            val client = Api(server.origin, SessionStore(context))
+            val releaseResponse = CountDownLatch(1)
+            server.olderResponseGate = releaseResponse
             try {
-                assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                client.json("/api/v1/session", credentials())
+                val pending = async(Dispatchers.IO) {
+                    runCatching { client.request("/api/v1/rooms/1/messages?before=10") }
+                }
+                server.olderRequests.awaitItem()
                 InstrumentationRegistry.getInstrumentation().runOnMainSync {
                     client.deactivate()
                     assertFalse(client.isActive)
@@ -35,7 +40,8 @@ class ApiIntegrationTest {
                 }
                 assertTrue(withTimeout(2_000) { pending.await() }.exceptionOrNull() is IOException)
             } finally {
-                client.deactivate()
+                releaseResponse.countDown()
+                client.clearSession()
             }
         }
     }
