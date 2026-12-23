@@ -20,3 +20,23 @@
 -keep class chat.campfire.VoicePeer { *; }
 -keep enum chat.campfire.VoicePeerState { *; }
 -keep class chat.campfire.ApiFailure { *; }
+-keep class chat.campfire.Message { *; }
+-keep class chat.campfire.Attachment { *; }
+-keep class chat.campfire.MessageHistory { *; }
+-keep class chat.campfire.HistoryEvents { *; }
+# [MockWebServer] and the Compose test rule link to the app's copies of these libraries
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class androidx.compose.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.core.app.ActivityOptionsCompat { *; }
+-keep class androidx.core.content.IntentCompat { *; }
+-keep class androidx.core.content.FileProvider { *; }
+-keep class chat.campfire.MainActivityKt { *; }
+-keep class chat.campfire.BackgroundMode { *; }
+-keep class chat.campfire.BackgroundMessagingService$Companion { *; }
+-keep class androidx.collection.** { *; }
+-keep class chat.campfire.R$* { *; }
+-keep class chat.campfire.VoiceIceServer { *; }
+-keep interface com.google.common.util.concurrent.ListenableFuture { *; }

@@ -89,13 +89,6 @@ class MainActivity : ComponentActivity() {
 
 data class RoomAvatarData(val name: String, val url: String?)
 data class Room(val id: Long, val name: String, val avatars: List<RoomAvatarData>)
-data class Attachment(val filename: String, val contentType: String, val url: String)
-data class Message(val id: Long, val authorId: Long, val author: String, val avatarUrl: String?, val text: String, val time: String, val attachment: Attachment?)
-private fun JSONObject.messages(): List<Message> = getJSONArray("messages").let { array -> (0 until array.length()).map { i ->
-    val message = array.getJSONObject(i)
-    Message(message.getLong("id"), message.getJSONObject("creator").getLong("id"), message.getJSONObject("creator").getString("name"), message.getJSONObject("creator").optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, message.getJSONObject("body").optString("plain_text"), message.optString("created_at"), message.optJSONObject("attachment")?.let { Attachment(it.getString("filename"), it.optString("content_type", "application/octet-stream"), it.getString("url")) })
-} }
-
 private val failureSaver = listSaver<ApiFailure?, Int>(
     save = { failure -> failure?.let { listOfNotNull(it.resource, it.status) }.orEmpty() },
     restore = { saved -> saved.firstOrNull()?.let { ApiFailure(it, saved.getOrNull(1)) } }
@@ -115,6 +108,7 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
     var room by remember { mutableStateOf<Room?>(null) }
     var messages by remember { mutableStateOf(emptyList<Message>()) }
     var before by remember { mutableStateOf<Long?>(null) }
+    var draftOwner by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
     var pendingId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
@@ -125,7 +119,9 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
     var roomsLoading by remember { mutableStateOf(api != null) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val historyMutex = remember { Mutex() }
+    val historyScope = key(api, room) { rememberCoroutineScope() }
+    val historyMutex = remember(api, room) { Mutex() }
+    var loadingOlder by remember(api, room) { mutableStateOf(false) }
     val messageListState = key(room?.id) { rememberLazyListState() }
     val backgroundEnabled by BackgroundMode.enabled.collectAsState()
     val compositionClient = api
@@ -141,15 +137,45 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
         updateVisibility()
         onDispose { lifecycle.removeObserver(observer); BackgroundMode.visibleRoom = null }
     }
+    fun openRoom(selected: Room) {
+        if (room?.id == selected.id) return
+        // [draft] and [pendingId] survive activity recreation while [room] is loaded again
+        val owner = "${api?.origin}/${currentUserId}/${selected.id}"
+        if (draftOwner != owner) {
+            draft = ""
+            pendingUri = null
+            pendingId = UUID.randomUUID().toString()
+        }
+        draftOwner = owner
+        error = null
+        messages = emptyList()
+        before = null
+        historyLoading = true
+        room = selected
+    }
     LaunchedEffect(requestedRoom, rooms, roomsLoading) {
         if (requestedRoom != null && api != null && !roomsLoading) {
-            rooms.firstOrNull { it.id == requestedRoom }?.let { selected ->
-                if (room?.id != selected.id) { messages = emptyList(); before = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString(); historyLoading = true; room = selected }
-            }
+            rooms.firstOrNull { it.id == requestedRoom }?.let { openRoom(it) }
             onRoomConsumed()
         }
     }
-    fun work(block: suspend () -> Unit) { if (busy) return; busy = true; error = null; scope.launch { try { block() } catch (e: Exception) { if (e is CancellationException) throw e; error = displayFailure(e) } finally { busy = false } } }
+    fun work(block: suspend () -> Unit) {
+        if (busy) return
+        val client = api
+        val selected = room
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (api === client && room === selected) error = displayFailure(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
     suspend fun loadRooms(client: Api) {
         val result = withContext(Dispatchers.IO) {
             val user = JSONObject(client.request("/api/v1/me")).getJSONObject("user").getLong("id")
@@ -162,26 +188,30 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
             (0 until minOf(avatars.length(), 4)).map { index -> avatars.getJSONObject(index).let { avatar -> RoomAvatarData(avatar.optString("name", row.getString("name")), avatar.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }) } }
         }.orEmpty()) } } }
     }
-    suspend fun refresh(client: Api, selected: Room) = historyMutex.withLock {
-        val oldest = messages.minOfOrNull { it.id }
-        val result = withContext(Dispatchers.IO) {
-            var page = JSONObject(client.request("/api/v1/rooms/${selected.id}/messages"))
-            val collected = page.messages().toMutableList()
-            var cursor = if (page.isNull("before")) null else page.getLong("before")
-            while (cursor != null && oldest != null && (collected.minOfOrNull { it.id } ?: Long.MIN_VALUE) > oldest) {
-                page = JSONObject(client.request("/api/v1/rooms/${selected.id}/messages?before=$cursor"))
-                collected.addAll(page.messages())
-                val next = if (page.isNull("before")) null else page.getLong("before")
-                if (next == cursor) throw ApiFailure(R.string.error_response)
-                cursor = next
+    fun historyWork(selected: Room, block: suspend (Api) -> Unit) {
+        val client = api ?: return
+        historyScope.launch {
+            if (api !== client || room !== selected) return@launch
+            try {
+                block(client)
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                if (api === client && room === selected) error = displayFailure(failure)
             }
-            collected.distinctBy { it.id }.sortedBy { it.id } to cursor
         }
-        if (api === client && room?.id == selected.id) {
+    }
+
+    suspend fun refresh(client: Api, selected: Room, changedIds: Set<Long>? = null) = historyMutex.withLock {
+        if (api !== client || room !== selected) return@withLock
+        val history = MessageHistory(messages, before)
+        val result = withContext(Dispatchers.IO) {
+            history.refresh(changedIds) { cursor -> client.messagePage(selected.id, cursor) }
+        }
+        if (api === client && room === selected) {
             val followLatest = messageListState.firstVisibleItemIndex == 0 && messageListState.firstVisibleItemScrollOffset == 0
-            val changed = messages != result.first
-            if (changed) messages = result.first
-            before = result.second
+            val changed = messages != result.messages
+            if (changed) messages = result.messages
+            before = result.before
             if (changed && followLatest) messageListState.requestScrollToItem(0)
         }
     }
@@ -201,16 +231,15 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
         } finally { historyLoading = false }
         while (isActive && client.isActive) {
             var socket: okhttp3.WebSocket? = null
-            val events = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            val events = HistoryEvents()
             try {
                 currentCoroutineContext().ensureActive()
                 if (!client.isActive) return@repeatOnLifecycle
-                socket = client.socket(selected.id, { events.trySend(true) }, { events.trySend(false) })
-                for (alive in events) {
-                    connected = alive
-                    if (!alive) break
+                socket = client.socket(selected.id, events::changed, events::close)
+                while (events.awaitChange()) {
+                    connected = true
                     try {
-                        refresh(client, selected)
+                        refresh(client, selected, events.takeChanges())
                         error = null
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -229,7 +258,6 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
         }
     }
     BackHandler(room != null || busy) { if (!busy) { room = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() } }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingUri = uri; pendingId = UUID.randomUUID().toString() }
     Scaffold(topBar = { TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (room == null) Icon(painterResource(R.drawable.ic_campfire), contentDescription = null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(32.dp)); Column { Text(room?.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis); if (room != null) Text(if (connected) stringResource(R.string.connected) else stringResource(R.string.reconnecting), style = MaterialTheme.typography.labelSmall) } } }, navigationIcon = {
         if (room != null) TextButton(enabled = !busy, onClick = { room = null; draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString() }) { ActionLabel(R.drawable.ic_back, stringResource(R.string.back)) }
     }, actions = {
@@ -244,6 +272,7 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                         BackgroundMode.disable(context)
                         val revocation = client.beginSignOut()
                         releaseClient(client)
+                        draftOwner = null
                         currentUserId = null
                         api = null
                         room = null
@@ -301,7 +330,7 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                     val client = createClient(Api.normalize(server), store)
                     try { withContext(Dispatchers.IO) { client.json("/api/v1/session", JSONObject().put("email_address", email.trim()).put("password", password)) } }
                     catch (failure: Exception) { releaseClient(client); throw failure }
-                    password = ""; roomsLoading = true; api = client
+                    password = ""; draftOwner = null; roomsLoading = true; api = client
                 } }, modifier = Modifier.fillMaxWidth()) { ActionLabel(R.drawable.ic_login, stringResource(R.string.sign_in)) }
             }
             } else if (room == null) {
@@ -319,7 +348,7 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                     })
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(rooms, key = { it.id }) { item ->
-                    ElevatedCard(enabled = !busy, onClick = { messages = emptyList(); before = null; historyLoading = true; room = item }, modifier = Modifier.fillMaxWidth()) {
+                    ElevatedCard(enabled = !busy, onClick = { openRoom(item) }, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             RoomAvatar(api!!, item)
                             Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -329,6 +358,14 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                 if (rooms.isEmpty() && !busy && !roomsLoading && error == null) Text(stringResource(R.string.no_rooms))
             } else {
                 val selected = room!!
+                val picker = key(compositionClient, selected.id) {
+                    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                        if (uri != null && api === compositionClient && room === selected) {
+                            pendingUri = uri
+                            pendingId = UUID.randomUUID().toString()
+                        }
+                    }
+                }
                 val locale = LocalConfiguration.current.locales[0]
                 val authorGroups = remember(messages) { messageGroupStarts(messages) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = messageListState, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -359,15 +396,26 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                         }
                         }
                     }
-                    item { if (before != null) TextButton(enabled = !busy, onClick = { work {
-                        historyMutex.withLock {
-                        val older = withContext(Dispatchers.IO) { JSONObject(api!!.request("/api/v1/rooms/${selected.id}/messages?before=$before")) }
-                        if (room?.id == selected.id && api != null) {
-                            messages = (older.messages() + messages).distinctBy { it.id }.sortedBy { it.id }
-                            before = if (older.isNull("before")) null else older.getLong("before")
+                    item { if (before != null) TextButton(enabled = !busy && !loadingOlder, onClick = {
+                        if (!loadingOlder) {
+                            loadingOlder = true
+                            error = null
+                            historyWork(selected) { client ->
+                                try {
+                                    historyMutex.withLock {
+                                        val cursor = before ?: return@withLock
+                                        val older = client.messagePage(selected.id, cursor)
+                                        if (room === selected && api === client) {
+                                            messages = (older.messages() + messages).distinctBy { it.id }
+                                            before = if (older.isNull("before")) null else older.getLong("before")
+                                        }
+                                    }
+                                } finally {
+                                    loadingOlder = false
+                                }
+                            }
                         }
-                        }
-                    } }) { ActionLabel(R.drawable.ic_older, stringResource(R.string.load_older)) } }
+                    }) { ActionLabel(R.drawable.ic_older, stringResource(R.string.load_older)) } }
                 }
                 pendingUri?.let { Text(stringResource(R.string.attachment_selected), style = MaterialTheme.typography.labelMedium); TextButton(enabled = !busy, onClick = { pendingUri = null; pendingId = UUID.randomUUID().toString() }) { ActionLabel(R.drawable.ic_close, stringResource(R.string.remove_attachment)) } }
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -377,8 +425,12 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                         }
                     })
                     FilledIconButton(modifier = Modifier.size(56.dp), shape = RoundedCornerShape(12.dp), enabled = !busy && (draft.isNotBlank() || pendingUri != null), onClick = { work {
-                        val client = api!!; val uri = pendingUri; val body = draft; val id = pendingId
-                        withContext(Dispatchers.IO) {
+                        val client = compositionClient ?: return@work
+                        if (api !== client || room !== selected) return@work
+                        val uri = pendingUri
+                        val body = draft
+                        val id = pendingId
+                        val receipt = withContext(Dispatchers.IO) {
                             if (uri == null) client.json("/api/v1/rooms/${selected.id}/messages", JSONObject().put("body", body).put("client_message_id", id)) else {
                                 val resolver = context.contentResolver
                                 var filename = context.getString(R.string.attachment_name)
@@ -390,10 +442,16 @@ fun Campfire(clientState: MutableState<Api?>, createClient: (String, SessionStor
                                 client.request("/api/v1/rooms/${selected.id}/messages", MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("body", body).addFormDataPart("client_message_id", id).addFormDataPart("attachment", filename, upload).build())
                             }
                         }
-                        if (api === client && room?.id == selected.id && pendingId == id) {
+                        if (api === client && room === selected && pendingId == id) {
                             draft = ""; pendingUri = null; pendingId = UUID.randomUUID().toString()
                         }
-                        if (api === client && room?.id == selected.id) { refresh(client, selected); messageListState.requestScrollToItem(0) }
+                        if (api === client && room === selected) {
+                            val posted = runCatching { JSONObject(receipt).getLong("id") }.getOrNull()
+                            historyWork(selected) {
+                                refresh(client, selected, posted?.let { setOf(it) })
+                                if (api === client && room === selected) messageListState.requestScrollToItem(0)
+                            }
+                        }
                     } }) { Icon(painterResource(R.drawable.ic_send), contentDescription = stringResource(R.string.send_message), modifier = Modifier.size(20.dp)) }
                 }
             }

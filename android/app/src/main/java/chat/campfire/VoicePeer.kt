@@ -1,6 +1,8 @@
 package chat.campfire
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Looper
 import kotlinx.coroutines.CancellationException
@@ -33,6 +35,7 @@ internal class VoicePeer(
     context: Context,
     private val fastJitterCatchup: Boolean = false,
     private val netEqResampleIntervalMs: Int? = null,
+    private val recordPhase: (String) -> Unit = {},
     private val configureAudioDevice: (JavaAudioDeviceModule.Builder.() -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
@@ -53,6 +56,10 @@ internal class VoicePeer(
     suspend fun offer(iceServers: List<VoiceIceServer>): String {
         checkMainThread()
         check(factory == null && state.value == VoicePeerState.Connecting)
+        // [NetworkMonitor.startMonitoring] aborts the native WebRTC thread on a permission error
+        if (appContext.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
+            throw ApiFailure(R.string.voice_unavailable)
+        }
         if (!initialized) {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(appContext).createInitializationOptions()
@@ -103,8 +110,10 @@ internal class VoicePeer(
                     RtpTransceiverInit(RtpTransceiverDirection.RECV_ONLY)
                 ))
             }
+            recordPhase("voice:local-sdp")
             val offer = createOffer(connection)
             setDescription { connection.setLocalDescription(it, offer) }
+            recordPhase("voice:ice")
             withTimeoutOrNull(ICE_TIMEOUT_MS) {
                 firstCandidate.await()
                 val usesTurn = iceServers.any { server ->
@@ -150,18 +159,22 @@ internal class VoicePeer(
         checkMainThread()
         if (closed) return
         closed = true
+        // [dispose] can synchronously report a failed offer to the observer
+        pendingSdp?.cancel()
         try {
+            recordPhase("voice:dispose-peer")
             peer?.dispose()
             peer = null
+            recordPhase("voice:dispose-audio")
             microphone?.dispose()
             microphone = null
             source?.dispose()
             source = null
+            recordPhase("voice:dispose-factory")
             factory?.dispose()
             factory = null
         } finally {
             connectionState.value = VoicePeerState.Closed
-            pendingSdp?.cancel()
             firstCandidate.cancel()
             reflexiveCandidate.cancel()
             relayCandidate.cancel()
@@ -234,6 +247,10 @@ internal class VoicePeer(
         try {
             start(result)
             return withTimeout(SDP_TIMEOUT_MS) { result.await() }.also { checkOpen() }
+        } catch (failure: Exception) {
+            // a failure may already be queued on the main thread when the user leaves
+            checkOpen()
+            throw failure
         } finally {
             pendingSdp = null
         }

@@ -110,6 +110,32 @@ class Api(
         throw ApiFailure(R.string.error_redirect_limit)
     }
 
+    private suspend fun <T> get(url: HttpUrl, read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(builder(url).build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) { continuation.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                val result = try {
+                    response.use(read)
+                } catch (e: Exception) {
+                    continuation.resumeWithException(e)
+                    return
+                }
+                continuation.resume(result)
+            }
+        })
+    }
+
+    internal suspend fun messagePage(room: Long, before: Long? = null): JSONObject {
+        val query = before?.let { "?before=$it" }.orEmpty()
+        val url = checkNotNull(base.resolve("/api/v1/rooms/$room/messages$query"))
+        return get(url) { response ->
+            if (!response.isSuccessful) throw responseFailure(response.code, "GET", url.encodedPath)
+            JSONObject(response.body?.string().orEmpty())
+        }
+    }
+
     suspend fun avatarBytes(path: String): ByteArray = imageBytes(path, 2 * 1024 * 1024)
 
     internal suspend fun imageBytes(path: String, maxBytes: Int): ByteArray {
@@ -117,37 +143,25 @@ class Api(
         var url = base.resolve(path) ?: throw ApiFailure(R.string.error_url)
         repeat(6) {
             if (!sameOrigin(url)) throw ApiFailure(R.string.error_origin)
-            val result = suspendCancellableCoroutine<Pair<HttpUrl?, ByteArray?>> { continuation ->
-                val call = client.newCall(builder(url).build())
-                continuation.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: java.io.IOException) { continuation.resumeWithException(e) }
-                    override fun onResponse(call: Call, response: Response) {
-                        try {
-                            val result = response.use {
-                                if (it.code in listOf(301, 302, 303, 307, 308)) {
-                                    (url.resolve(it.header("Location") ?: throw ApiFailure(R.string.error_redirect)) ?: throw ApiFailure(R.string.error_redirect)) to null
-                                } else {
-                                    if (!it.isSuccessful) throw ApiFailure(R.string.error_download)
-                                    val body = it.body ?: throw ApiFailure(R.string.error_download)
-                                    if (body.contentLength() > maxBytes) throw ApiFailure(R.string.error_avatar_size)
-                                    val output = java.io.ByteArrayOutputStream()
-                                    body.byteStream().use { input ->
-                                        val buffer = ByteArray(8192)
-                                        while (true) {
-                                            val count = input.read(buffer)
-                                            if (count < 0) break
-                                            if (output.size() + count > maxBytes) throw ApiFailure(R.string.error_avatar_size)
-                                            output.write(buffer, 0, count)
-                                        }
-                                    }
-                                    null to output.toByteArray()
-                                }
-                            }
-                            continuation.resume(result)
-                        } catch (e: Exception) { continuation.resumeWithException(e) }
+            val result = get<Pair<HttpUrl?, ByteArray?>>(url) {
+                if (it.code in listOf(301, 302, 303, 307, 308)) {
+                    (url.resolve(it.header("Location") ?: throw ApiFailure(R.string.error_redirect)) ?: throw ApiFailure(R.string.error_redirect)) to null
+                } else {
+                    if (!it.isSuccessful) throw ApiFailure(R.string.error_download)
+                    val body = it.body ?: throw ApiFailure(R.string.error_download)
+                    if (body.contentLength() > maxBytes) throw ApiFailure(R.string.error_avatar_size)
+                    val output = java.io.ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (output.size() + count > maxBytes) throw ApiFailure(R.string.error_avatar_size)
+                            output.write(buffer, 0, count)
+                        }
                     }
-                })
+                    null to output.toByteArray()
+                }
             }
             result.second?.let { return it }
             url = result.first!!
@@ -159,9 +173,13 @@ class Api(
         synchronized(this) { if (!active) throw ApiFailure(R.string.error_session) }
         return Request.Builder().url(url).header("Origin", origin).header("Sec-Fetch-Site", "same-origin")
     }
-    fun socket(room: Long, changed: () -> Unit, disconnected: () -> Unit): WebSocket = socketRooms(listOf(room), { changed() }, disconnected)
+    fun socket(room: Long, changed: (Long?) -> Unit, disconnected: () -> Unit): WebSocket =
+        subscribe(listOf(room), { id, message -> if (id == room) changed(message) }, disconnected)
 
-    internal fun socketRooms(rooms: List<Long>, changed: (Long) -> Unit, disconnected: () -> Unit): WebSocket {
+    internal fun socketRooms(rooms: List<Long>, changed: (Long) -> Unit, disconnected: () -> Unit): WebSocket =
+        subscribe(rooms, { room, _ -> changed(room) }, disconnected)
+
+    private fun subscribe(rooms: List<Long>, changed: (Long, Long?) -> Unit, disconnected: () -> Unit): WebSocket {
         return client.newWebSocket(builder(base.resolve("/cable")!!).header("Sec-WebSocket-Protocol", "actioncable-v1-json").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 rooms.forEach { room ->
@@ -173,12 +191,18 @@ class Api(
                 val json = runCatching { JSONObject(text) }.getOrNull() ?: return
                 if (json.optString("type") in listOf("reject_subscription", "disconnect")) { webSocket.cancel(); disconnected(); return }
                 val message = json.optJSONObject("message")
-                if (message?.optString("type") == "messages_changed") changed(message.optLong("room_id"))
+                if (message?.optString("type") == "messages_changed") {
+                    changed(message.optLong("room_id"), message.optLong("message_id").takeIf { it > 0 })
+                }
                 if (json.optString("type") == "confirm_subscription") {
-                    runCatching { JSONObject(json.getString("identifier")).getLong("room_id") }.getOrNull()?.let(changed)
+                    runCatching { JSONObject(json.getString("identifier")).getLong("room_id") }.getOrNull()?.let { changed(it, null) }
                 }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = disconnected()
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // [onClosed] requires both endpoints to send a close frame
+                webSocket.close(1000, null)
+            }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = disconnected()
         })
     }

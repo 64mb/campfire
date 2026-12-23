@@ -3,6 +3,7 @@ package chat.campfire
 import java.io.Closeable
 import java.net.InetAddress
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +20,8 @@ import org.json.JSONObject
 internal class TestCampfireServer : Closeable {
     private val server = MockWebServer()
     val signIns = LinkedBlockingQueue<JSONObject>()
+    val olderRequests = LinkedBlockingQueue<RecordedRequest>()
+    @Volatile var olderResponseGate: CountDownLatch? = null
     val submissions = LinkedBlockingQueue<RecordedRequest>()
     val downloadedFiles = LinkedBlockingQueue<RecordedRequest>()
     var signOutDelayMillis = 0L
@@ -26,6 +29,7 @@ internal class TestCampfireServer : Closeable {
     val subscriptions = LinkedBlockingQueue<Subscription>()
     val confirmSubscriptions = AtomicBoolean(true)
     val failNextMessage = AtomicBoolean()
+    @Volatile var messageResponseGate: CountDownLatch? = null
     private val posted = AtomicReference<JSONObject?>()
     private val token = AtomicReference<String?>()
     private val projectUpdate = AtomicBoolean()
@@ -74,12 +78,17 @@ internal class TestCampfireServer : Closeable {
                     val response = if (failNextMessage.getAndSet(false)) MockResponse().setResponseCode(500)
                     else acceptMessage(request)
                     submissions.add(request)
+                    messageResponseGate?.await(10, TimeUnit.SECONDS)
                     response
                 }
                 else -> page(10, listOf(message(10, "Latest from General"), message(11, "agenda.txt", attachment = "agenda.txt")) +
                     listOfNotNull(posted.get()))
             }
-            "/api/v1/rooms/1/messages?before=10" -> page(null, listOf(message(9, "Older from General")))
+            "/api/v1/rooms/1/messages?before=10" -> {
+                olderRequests.add(request)
+                olderResponseGate?.await(20, TimeUnit.SECONDS)
+                page(null, listOf(message(9, "Older from General")))
+            }
             "/api/v1/rooms/2/messages" -> page(null, listOf(message(20, "Latest from Projects")) +
                 listOfNotNull(message(21, "New project update").takeIf { projectUpdate.get() }))
             "/files/agenda.txt" -> MockResponse().setResponseCode(302).addHeader("Location", "/downloads/agenda.txt")

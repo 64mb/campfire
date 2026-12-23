@@ -43,7 +43,9 @@ Open a room and tap **Voice** in its header. Grant microphone permission and tap
 Administrators can enable voice from the same dialog when the server is configured for WebRTC.
 The call can continue while you navigate Campfire or switch apps. Use **Leave call** in Campfire
 or the ongoing call notification to end it. Calls use the same rooms, WebRTC signaling and UDP
-transport as the browser client. See [server setup](../README.md#browser-voice).
+transport as the browser client. Leaving releases audio even when a join response is pending.
+The client removes a late peer when its ID arrives. A new call in the same room waits for this
+cleanup before opening the microphone. Other rooms can start independently. See [server setup](../README.md#browser-voice).
 
 ## Tests
 
@@ -61,8 +63,9 @@ To exercise voice with release optimizations on a physical device, use a dedicat
 server and account with an accessible voice-enabled room. The test joins and leaves twice by default
 (`voiceCycles` accepts 2–20), checks mute, routing, stale notification actions, background operation,
 rapid cancellation and verifies that the activity survives and the server removes the participant.
-The integration APK uses a separate package from the installed app. Run the signaling fixture
-and the other UI tests in the regular integration build.
+The integration APK uses a separate package from the installed app. The minified test build keeps
+the library and application APIs used from the separate test APK. The production release uses
+its own shrinker rules.
 
 ```sh
 CAMPFIRE_TEST_MINIFIED=1 ./gradlew :app:connectedIntegrationAndroidTest \
@@ -76,7 +79,7 @@ For a local test server, forward TCP signaling with ADB and advertise a UDP addr
 
 Use the [automated feedback test](benchmarks/voice/README.md) to create the isolated server, run repeated calls and check for returned tones and latency in both directions. Only debug and integration builds accept HTTP loopback, including the minified integration variant.
 
-If the app disappears, capture `adb shell dumpsys activity exit-info chat.campfire` and the relevant timestamps from `adb logcat -b crash -d` before reinstalling. The call service attaches a non-identifying phase (`voice:offer`, `voice:answer`, `voice:connected` or `voice:dispose`) to Android's `ApplicationExitInfo` process state summary. No account, room, audio, SDP or token is included. Check the package and time: the integration runner intentionally stops `chat.campfire.integration` between runs.
+If the app disappears, capture `adb shell dumpsys activity exit-info chat.campfire` and the relevant timestamps from `adb logcat -b crash -d` before reinstalling. The call service attaches a non-identifying phase (including `voice:ice`, `voice:join`, `voice:dispose-peer` and `voice:dispose-factory`) to Android's `ApplicationExitInfo` process state summary. No account, room, audio, SDP or token is included. Check the package and time: the integration runner intentionally stops `chat.campfire.integration` between runs.
 
 ## Behavior and limits
 
@@ -87,6 +90,7 @@ If the app disappears, capture `adb shell dumpsys activity exit-info chat.campfi
 - Raster photo attachments show an inline preview without a duplicate filename and open in an in-app dialog when tapped. Image downloads are limited to 20 MB, decoded dimensions to 1536 pixels, and their session bitmap cache to 16 MB. Animated formats show a still frame. Unsupported or failed previews retain the filename action
 - Other attachments open through Android's chooser using temporary FileProvider read access. Downloads reside in private app cache, which Android may evict
 - Your messages align to the right and other messages align to the left, using the authenticated user ID returned by the server
+- Switching rooms cancels the previous foreground history request. A known change on the latest page refreshes that page and reuses the loaded prefix when the pages overlap. Reconnects, missing IDs, deleted messages and changes outside that page trigger reconciliation through the oldest loaded message
 - Consecutive messages from the same user share one author header. Timestamps always use local 24-hour time, with a date for older messages
 - Room cards show direct-chat participant avatars (up to four) and shared-room initials
 - Authors use rounded square avatars with an initials fallback for missing or unsupported images (including SVG). Avatar downloads stay on the server origin, are limited to 2 MB, and decoded bitmaps share a 2 MB session cache

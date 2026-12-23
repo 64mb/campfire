@@ -107,3 +107,25 @@ A direct LAN run used baseline → `voiceFastJitterCatchup=true` → baseline. E
 The faster setting did not show a consistent latency improvement compared with the spread across
 baseline runs, so it remains off by default. These synthetic tests bypass normal microphone
 processing and do not measure acoustic echo, noise reduction, or TURN performance.
+
+## Troubleshooting
+
+The summary uses the latest Android sampling start and requires a matching finish for the same
+PID, stats and a window beyond the two-second warm-up. Keep both markers in manual captures.
+A complete window can still contain gaps if logcat dropped individual samples.
+
+On instrumentation failure or timeout, the runner requests exit history for
+`chat.campfire.integration` only and saves it as `<test class>-exit-info.txt` in the output
+directory. The request times out after ten seconds. History may be unavailable, empty or
+include earlier runs. A timeout does not imply the device process exited. Keep these files
+local and review them before sharing.
+
+If the runner reports a process crash, the script also runs `VoiceExitHistoryTest` to
+read the phase attached to native exits from the last 32 records for the integration
+package. The optional `<test class>-native-exits.txt` lists the timestamp, PID, exit
+status and phase. A timeout alone does not start another instrumentation process.
+Correlate the timestamp and PID with the native stack and its library build ID before
+drawing conclusions about a specific run.
+
+Run the offline harness tests from the repository root with
+`python3 -B -m unittest discover -s android/benchmarks/voice`

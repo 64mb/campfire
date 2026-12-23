@@ -13,14 +13,29 @@ LOG_ROW = re.compile(r"CampfireVoice(Stats|Tone)\(([^)]*)\):\s+(.*)")
 
 def android_run(log):
     parsed = [match.groups() for match in LOG_ROW.finditer(log)]
-    runs = [pid for kind, pid, body in parsed if kind == "Stats" and body.startswith("sampling-start")]
-    if not runs:
+    for index in reversed(range(len(parsed))):
+        kind, pid, body = parsed[index]
+        if kind == "Stats" and body.startswith("sampling-start"):
+            break
+    else:
         raise SystemExit("No Android WebRTC run found")
+
     rows = []
     tones = []
-    for kind, pid, body in parsed:
-        if pid == runs[-1] and body.startswith("{"):
-            (rows if kind == "Stats" else tones).append(json.loads(body))
+    for kind, source, body in parsed[index + 1:]:
+        if source != pid:
+            continue
+        if kind == "Stats" and body == "sampling-finished":
+            break
+        if body.startswith("{"):
+            try:
+                (rows if kind == "Stats" else tones).append(json.loads(body))
+            except json.JSONDecodeError:
+                raise SystemExit("Malformed Android WebRTC sample") from None
+    else:
+        raise SystemExit("Incomplete Android WebRTC run: missing sampling-finished")
+    if not rows:
+        raise SystemExit("No Android WebRTC stats in latest run")
     return rows, tones
 
 
@@ -107,6 +122,8 @@ def main():
 
     start = min(map(android_timestamp, android)) + 2000
     end = max(map(android_timestamp, android))
+    if end <= start:
+        raise SystemExit("Android WebRTC run does not extend beyond the two-second warm-up")
     web_tx = markers(browser["tones"], "tx")
     web_rx = markers(browser["tones"], "rx")
     phone_tx = markers(android_tones, "tx", offset)

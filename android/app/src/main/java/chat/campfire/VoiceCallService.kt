@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,7 +49,7 @@ internal class VoiceCallService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var engine: VoicePeer? = null
     private var foreground = false
-    private var pendingStart: Int? = null
+    private var serviceGeneration: Int? = null
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var output: VoiceOutputController? = null
     private var routeTimeout: Job? = null
@@ -75,7 +76,7 @@ internal class VoiceCallService : Service() {
             intent?.action == LEAVE && foreground -> stopSelf()
             engine != null -> Unit
             else -> {
-                pendingStart = call.generation
+                serviceGeneration = call.generation
                 val manager = getSystemService(NotificationManager::class.java)
                 manager.createNotificationChannel(
                     NotificationChannel(CHANNEL, getString(R.string.voice_title), NotificationManager.IMPORTANCE_LOW)
@@ -86,8 +87,7 @@ internal class VoiceCallService : Service() {
                     if (stopRequested || intent?.action == LEAVE) {
                         stopSelf()
                     } else {
-                        val peer = VoicePeer(this)
-                        pendingStart = null
+                        val peer = VoicePeer(this, recordPhase = ::recordPhase)
                         engine = peer
                         scope.launch(start = CoroutineStart.UNDISPATCHED) { runCall(call, peer) }
                     }
@@ -105,15 +105,24 @@ internal class VoiceCallService : Service() {
         val store = SessionStore(this)
         var client: Api? = null
         var peerId: String? = null
+        val owner = currentCoroutineContext().job
+        var roomKey: Pair<String, Long>? = null
         try {
             val saved = withContext(Dispatchers.IO) { store.load() } ?: throw ApiFailure(R.string.error_session)
             client = Api(saved.first, store, saved.second, persistCookies = false)
             val roomId = call.room.id
             val status = client.voiceStatus(roomId)
             if (!status.available || !status.enabled) throw ApiFailure(R.string.voice_unavailable)
+            // the server rejects duplicate users, so wait before opening the microphone again
+            val key = client.origin to roomId
+            roomOwners[key]?.join()
+            currentCoroutineContext().ensureActive()
+            roomKey = key
+            roomOwners[key] = owner
             recordPhase("voice:offer")
             val offer = peer.offer(status.iceServers)
             startOutputRouting()
+            recordPhase("voice:join")
             // keep the returned peer identifier for cleanup if the user leaves during signaling
             val joined = withContext(NonCancellable) {
                 client.joinVoice(roomId, offer).also { peerId = it.id }
@@ -169,16 +178,17 @@ internal class VoiceCallService : Service() {
         } finally {
             try {
                 closeMedia()
+                if (mutableCall.value?.generation == call.generation) {
+                    stopSelf()
+                    mutableCall.value = null
+                }
                 withContext(NonCancellable) {
                     val id = peerId
                     if (client != null && id != null) runCatching { client.leaveVoice(call.room.id, id) }
                 }
             } finally {
+                roomKey?.let { roomOwners.remove(it, owner) }
                 client?.deactivate()
-                if (mutableCall.value?.generation == call.generation) {
-                    mutableCall.value = null
-                    stopSelf()
-                }
             }
         }
     }
@@ -253,7 +263,7 @@ internal class VoiceCallService : Service() {
         activeService = null
         scope.cancel()
         closeMedia()
-        if (pendingStart != null && pendingStart == mutableCall.value?.generation) mutableCall.value = null
+        if (serviceGeneration != null && serviceGeneration == mutableCall.value?.generation) mutableCall.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -269,6 +279,8 @@ internal class VoiceCallService : Service() {
         private const val LEAVE = "chat.campfire.voice.LEAVE"
         private const val GENERATION = "chat.campfire.voice.GENERATION"
         private var generation = android.os.SystemClock.elapsedRealtime().toInt()
+        // main thread only, a stopped service can still be cleaning up a late join
+        private val roomOwners = mutableMapOf<Pair<String, Long>, Job>()
         private var activeService: VoiceCallService? = null
         private var stopRequested = false
         private val mutableCall = MutableStateFlow<VoiceCall?>(null)

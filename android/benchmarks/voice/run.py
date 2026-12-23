@@ -19,18 +19,56 @@ def adb(*args, **kwargs):
     return subprocess.run(['adb', *args], check=True, text=True, **kwargs)
 
 
-def instrument(env, test, **options):
+def save_exit_info(out, test):
+    try:
+        result = adb('shell', 'dumpsys', 'activity', 'exit-info', 'chat.campfire.integration',
+                     capture_output=True, timeout=10)
+        (out / f'{test}-exit-info.txt').write_text(result.stdout)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        print('Could not save Android exit history', file=sys.stderr)
+
+
+def save_native_exits(out, test):
+    try:
+        result = adb('shell', 'am', 'instrument', '-w', '-e', 'class', 'chat.campfire.VoiceExitHistoryTest',
+                     'chat.campfire.integration.test/androidx.test.runner.AndroidJUnitRunner',
+                     capture_output=True, timeout=15)
+        lines = [line for line in result.stdout.splitlines() if line.startswith(('native-exit ', 'no native exits '))]
+        if lines:
+            (out / f'{test}-native-exits.txt').write_text('\n'.join(lines) + '\n')
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        print('Could not read native exit phases', file=sys.stderr)
+
+
+def instrument(env, test, out, **options):
     args = ['shell', 'am', 'instrument', '-w']
     fields = {'class': 'chat.campfire.' + test, 'voiceServer': env['CAMPFIRE_FIXTURE_ORIGIN'],
               'voiceEmail': env['CAMPFIRE_FIXTURE_FIRST_EMAIL'], 'voicePassword': env['CAMPFIRE_FIXTURE_PASSWORD'], **options}
     for key, value in fields.items():
         args.extend(['-e', key, str(value)])
     args.append('chat.campfire.integration.test/androidx.test.runner.AndroidJUnitRunner')
-    result = adb(*args, capture_output=True, timeout=300)
-    print(result.stdout, flush=True)
-    if 'OK (1 test)' not in result.stdout:
-        adb('shell', 'dumpsys', 'activity', 'exit-info', 'chat.campfire.integration')
-        raise SystemExit('Android instrumentation failed')
+    crashed = False
+    try:
+        result = adb(*args, capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        failure = 'timed out'
+    except subprocess.CalledProcessError as error:
+        failure = f'failed with adb exit code {error.returncode}'
+    except (OSError, UnicodeError):
+        failure = 'failed to run adb'
+    else:
+        print(result.stdout.replace(fields['voicePassword'], '[redacted]').replace(fields['voiceEmail'], '[redacted]'),
+              flush=True)
+        if 'OK (1 test)' in result.stdout:
+            return
+        failure = 'failed'
+        crashed = 'Process crashed' in result.stdout
+
+    save_exit_info(out, test)
+    # a new instrumentation run would stop a test that is still running after an adb timeout
+    if crashed:
+        save_native_exits(out, test)
+    raise SystemExit(f'Android instrumentation {test} {failure}')
 
 
 def measure(env, out, max_median_ms):
@@ -48,7 +86,7 @@ def measure(env, out, max_median_ms):
                 try:
                     if not select.select([page.stdout], [], [], 60)[0] or page.stdout.readline().strip() != 'connected':
                         raise SystemExit('Browser call failed or timed out')
-                    instrument(env, 'VoiceLatencyIntegrationTest', voiceMeasureRoomId=env['CAMPFIRE_FIXTURE_ROOM'],
+                    instrument(env, 'VoiceLatencyIntegrationTest', out, voiceMeasureRoomId=env['CAMPFIRE_FIXTURE_ROOM'],
                                voiceMeasureSeconds=22, voiceMeasureTones='true')
                 finally:
                     page.stdin.close()
@@ -89,7 +127,7 @@ def main():
         port = 'tcp:' + str(urlsplit(env['CAMPFIRE_FIXTURE_ORIGIN']).port)
         adb('reverse', '--no-rebind', port, port)
         try:
-            instrument(env, 'VoiceCallIntegrationTest', voiceCycles=args.cycles)
+            instrument(env, 'VoiceCallIntegrationTest', args.output, voiceCycles=args.cycles)
             if not args.lifecycle_only:
                 measure(env, args.output, args.max_median_ms)
         finally:

@@ -11,7 +11,15 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.LocaleList
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -24,6 +32,9 @@ import androidx.test.espresso.intent.rule.IntentsRule
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -32,7 +43,9 @@ import org.junit.Rule
 import org.junit.Test
 
 class CampfireFlowTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    // keep recomposition on the test clock when a network response resumes on a worker thread
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = createEmptyComposeRule(effectContext = StandardTestDispatcher())
     @get:Rule val intents = IntentsRule()
     @get:Rule val permission = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
 
@@ -76,6 +89,30 @@ class CampfireFlowTest {
         }
     }
 
+    @Test fun restoredDraftBelongsOnlyToItsOriginalRoom() {
+        beginSignedIn()
+        scrollToText("General").performClick()
+        waitForText("Latest from General")
+        val draft = "Private draft for General"
+        field(R.string.message).performTextInput(draft)
+        closeSoftKeyboard()
+
+        scenario.recreate()
+        scenario.onActivity { activityContext = it }
+        waitForText("General")
+        scrollToText("General").performClick()
+        waitForText("Latest from General")
+        field(R.string.message).assertTextContains(draft)
+
+        scenario.recreate()
+        scenario.onActivity { activityContext = it }
+        waitForText("General")
+        scrollToText("Projects").performClick()
+        waitForText("Latest from Projects")
+        description(R.string.send_message).assertIsNotEnabled()
+        compose.onNodeWithText(draft).assertDoesNotExist()
+    }
+
     @Test fun loginRoomNavigationPaginationFailedSendRetryAndSignOut() {
         server.confirmSubscriptions.set(false)
         text(R.string.sign_in).assertIsDisplayed().assertIsNotEnabled()
@@ -88,8 +125,8 @@ class CampfireFlowTest {
         closeSoftKeyboard()
         text(R.string.sign_in).performClick()
         waitForText("General")
-        assertEquals("wrong password", server.signIns.awaitItem().getString("password"))
-        assertEquals("reader@example.test", server.signIns.awaitItem().getString("email_address"))
+        assertEquals("wrong password", server.signIns.awaitRequest().getString("password"))
+        assertEquals("reader@example.test", server.signIns.awaitRequest().getString("email_address"))
 
         text(R.string.refresh).performClick()
         compose.waitUntil(10_000) {
@@ -107,16 +144,18 @@ class CampfireFlowTest {
         description(R.string.send_message).performClick()
         waitForText(activityContext.getString(R.string.error_server, 500))
         field(R.string.message).assertTextContains(draft)
-        val failed = JSONObject(server.submissions.awaitItem().body.readUtf8())
+        val failed = JSONObject(server.submissions.awaitRequest().body.readUtf8())
         assertEquals(draft, failed.getString("body"))
         description(R.string.send_message).performClick()
         compose.onNode(hasText(draft) and !hasSetTextAction()).waitForDisplay()
-        val retried = JSONObject(server.submissions.awaitItem().body.readUtf8())
+        val retried = JSONObject(server.submissions.awaitRequest().body.readUtf8())
         assertEquals(failed.getString("client_message_id"), retried.getString("client_message_id"))
         assertEquals(draft, retried.getString("body"))
         description(R.string.send_message).assertIsNotEnabled()
 
-        field(R.string.message).performTextInput("unsent draft")
+        val composer = compose.onNode(hasSetTextAction() and isEnabled())
+        composer.waitForDisplay()
+        composer.performTextInput("unsent draft")
         closeSoftKeyboard()
         text(R.string.back).performClick()
         waitForText("Projects")
@@ -129,7 +168,7 @@ class CampfireFlowTest {
         description(R.string.more_actions).performClick()
         text(R.string.sign_out).performClick()
         text(R.string.sign_in).waitForDisplay()
-        assertEquals("DELETE", server.signOuts.awaitItem().method)
+        assertEquals("DELETE", server.signOuts.awaitRequest().method)
         assertNull(SessionStore(context).load())
     }
 
@@ -141,7 +180,7 @@ class CampfireFlowTest {
         description(R.string.more_actions).performClick()
         text(R.string.sign_out).performClick()
         text(R.string.sign_in).waitForDisplay()
-        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        assertEquals(previousCookie, server.signOuts.awaitRequest().getHeader("Cookie"))
         compose.waitUntil(10_000) { !BackgroundMode.enabled.value && ongoingNotification() == null }
         assertNull(SessionStore(context).load())
         description(R.string.background_mode).assertDoesNotExist()
@@ -164,7 +203,7 @@ class CampfireFlowTest {
         description(R.string.more_actions).performClick()
         text(R.string.sign_out).performClick()
         text(R.string.sign_in).waitForDisplay()
-        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        assertEquals(previousCookie, server.signOuts.awaitRequest().getHeader("Cookie"))
         description(R.string.dismiss).assertDoesNotExist()
         assertNull(SessionStore(context).load())
 
@@ -181,7 +220,7 @@ class CampfireFlowTest {
         val previousCookie = server.sessionCookie
         description(R.string.more_actions).performClick()
         text(R.string.sign_out).performClick()
-        assertEquals(previousCookie, server.signOuts.awaitItem().getHeader("Cookie"))
+        assertEquals(previousCookie, server.signOuts.awaitRequest().getHeader("Cookie"))
         assertNull(SessionStore(context).load())
 
         scenario.recreate()
@@ -189,6 +228,101 @@ class CampfireFlowTest {
         text(R.string.sign_in).waitForDisplay()
         compose.onNodeWithText("General").assertDoesNotExist()
         assertNull(SessionStore(context).load())
+    }
+
+    @Test fun notificationOpensAnotherRoomWhileOlderMessagesArePending() {
+        beginSignedIn()
+        scrollToText("General").performClick()
+        waitForText("Latest from General")
+        val gate = CountDownLatch(1)
+        server.olderResponseGate = gate
+        try {
+            scrollToText(activityContext.getString(R.string.load_older)).performClick()
+            server.olderRequests.awaitRequest()
+            scenario.onActivity { activity ->
+                activity.startActivity(Intent(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(BackgroundMessagingService.ROOM_ID, 2L))
+            }
+            waitForText("Latest from Projects")
+            description(R.string.attach_file).assertIsEnabled()
+        } finally {
+            gate.countDown()
+        }
+        compose.onNodeWithText("Older from General").assertDoesNotExist()
+    }
+
+    @Test fun lateSendFailureStaysInTheOriginalRoom() {
+        server.confirmSubscriptions.set(false)
+        beginSignedIn()
+        scrollToText("General").performClick()
+        waitForText("Latest from General")
+        field(R.string.message).performTextInput("General only")
+        closeSoftKeyboard()
+        server.failNextMessage.set(true)
+        val gate = CountDownLatch(1)
+        server.messageResponseGate = gate
+        try {
+            description(R.string.send_message).performClick()
+            server.submissions.awaitRequest()
+            scenario.onActivity { activity ->
+                activity.startActivity(Intent(activity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(BackgroundMessagingService.ROOM_ID, 2L))
+            }
+            waitForText("Latest from Projects")
+        } finally {
+            gate.countDown()
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasContentDescription(activityContext.getString(R.string.attach_file)) and isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        description(R.string.dismiss).assertDoesNotExist()
+        description(R.string.send_message).assertIsNotEnabled()
+    }
+
+    @Test fun latePickerResultDoesNotAttachToAnotherRoom() {
+        beginSignedIn()
+        val store = SessionStore(context)
+        val saved = checkNotNull(store.load())
+        val client = Api(saved.first, store, saved.second)
+        val requested = mutableStateOf<Long?>(1L)
+        var pickerCode = -1
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?
+                ) {
+                    pickerCode = requestCode
+                }
+            }
+        }
+        val state = mutableStateOf<Api?>(client)
+        try {
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                        Campfire(state, { _, _ -> error("Already signed in") }, {}, requested.value) { requested.value = null }
+                    }
+                }
+            }
+            waitForText("Latest from General")
+            description(R.string.attach_file).performClick()
+            compose.runOnIdle {
+                assertTrue(pickerCode >= 0)
+                requested.value = 2L
+            }
+            waitForText("Latest from Projects")
+            compose.runOnIdle {
+                val result = Intent().setData(android.net.Uri.parse("content://test/general.txt"))
+                owner.activityResultRegistry.dispatchResult(pickerCode, Activity.RESULT_OK, result)
+            }
+            text(R.string.attachment_selected).assertDoesNotExist()
+            description(R.string.send_message).assertIsNotEnabled()
+        } finally {
+            client.deactivate()
+        }
     }
 
     @Test fun filePickerRemovalMultipartUploadAndDownloadChooser() {
@@ -211,7 +345,7 @@ class CampfireFlowTest {
             description(R.string.attach_file).performClick()
             text(R.string.attachment_selected).waitForDisplay()
             description(R.string.send_message).performClick()
-            val request = server.submissions.awaitItem()
+            val request = server.submissions.awaitRequest()
             assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data;"))
             val body = request.body.readUtf8()
             assertTrue(body.contains("name=\"client_message_id\""))
@@ -224,7 +358,7 @@ class CampfireFlowTest {
             val agenda = hasText("agenda.txt") and isEnabled()
             compose.waitUntil(10_000) { compose.onAllNodes(agenda).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(agenda).performClick()
-            assertEquals(server.sessionCookie, server.downloadedFiles.awaitItem().getHeader("Cookie"))
+            assertEquals(server.sessionCookie, server.downloadedFiles.awaitRequest().getHeader("Cookie"))
             compose.waitUntil(10_000) { Intents.getIntents().any { it.action == Intent.ACTION_CHOOSER } }
             val chooser = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
             val viewer = checkNotNull(IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java))
@@ -255,7 +389,7 @@ class CampfireFlowTest {
             BackgroundMode.disable(it)
         }
         assertBackgroundMessagesStopped()
-        assertEquals(1L, server.subscriptions.awaitItem().identifier.getLong("room_id"))
+        assertEquals(1L, server.subscriptions.awaitRequest().identifier.getLong("room_id"))
         assertTrue(server.subscriptions.isEmpty())
     }
 
@@ -360,8 +494,11 @@ class CampfireFlowTest {
     private fun startBackgroundMessages(): TestCampfireServer.Subscription {
         val background = description(R.string.background_mode)
         background.assertIsOff().performClick()
+        val subscription = awaitBackgroundConnection()
+        val enabled = hasContentDescription(activityContext.getString(R.string.background_mode)) and isOn()
+        compose.waitUntil(10_000) { compose.onAllNodes(enabled).fetchSemanticsNodes().isNotEmpty() }
         background.assertIsOn()
-        return awaitBackgroundConnection()
+        return subscription
     }
 
     private fun refreshResumedActivity(locales: LocaleList) {
@@ -379,8 +516,14 @@ class CampfireFlowTest {
         }
     }
 
+    private fun <T> LinkedBlockingQueue<T>.awaitRequest(): T {
+        // blocking the test thread here would also stop the Compose clock
+        compose.waitUntil(10_000) { isNotEmpty() }
+        return remove()
+    }
+
     private fun awaitBackgroundConnection(): TestCampfireServer.Subscription {
-        val subscriptions = listOf(server.subscriptions.awaitItem(), server.subscriptions.awaitItem())
+        val subscriptions = listOf(server.subscriptions.awaitRequest(), server.subscriptions.awaitRequest())
         assertEquals(setOf(1L, 2L), subscriptions.map { it.identifier.getLong("room_id") }.toSet())
         compose.waitUntil(10_000) {
             ongoingNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ==
@@ -390,7 +533,11 @@ class CampfireFlowTest {
     }
 
     private fun assertBackgroundMessagesStopped() {
-        compose.waitUntil(10_000) { !BackgroundMode.enabled.value && ongoingNotification() == null }
+        val disabled = hasContentDescription(activityContext.getString(R.string.background_mode)) and isOff()
+        compose.waitUntil(10_000) {
+            !BackgroundMode.enabled.value && ongoingNotification() == null &&
+                compose.onAllNodes(disabled).fetchSemanticsNodes().isNotEmpty()
+        }
         scenario.onActivity {
             assertSame(activityContext, it)
             assertEquals(Lifecycle.State.RESUMED, it.lifecycle.currentState)
