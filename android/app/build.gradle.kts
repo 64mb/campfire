@@ -1,3 +1,6 @@
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -49,13 +52,45 @@ android {
         }
     }
     testBuildType = "integration"
-    sourceSets.getByName("integration") {
-        manifest.srcFile("src/debug/AndroidManifest.xml")
-        res.srcDir("src/debug/res")
-    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
+
+abstract class GenerateLoopbackTls : DefaultTask() {
+    @get:Inject abstract val processes: ExecOperations
+    @get:OutputDirectory abstract val resourcesDir: DirectoryProperty
+    @get:OutputDirectory abstract val assetsDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val store = assetsDir.file("loopback.p12").get().asFile
+        val certificate = resourcesDir.file("raw/loopback.der").get().asFile
+        certificate.parentFile.mkdirs()
+        store.delete()
+        fun keytool(vararg options: String) {
+            processes.exec {
+                executable = File(System.getProperty("java.home"), "bin/keytool").absolutePath
+                args("-keystore", store, "-storetype", "PKCS12", "-storepass", "campfire", "-alias", "loopback")
+                args(*options)
+            }
+        }
+        // use legacy PKCS12 encryption for Android compatibility
+        keytool(
+            "-J-Dkeystore.pkcs12.legacy", "-genkeypair", "-keyalg", "RSA", "-keysize", "2048",
+            "-dname", "CN=127.0.0.1", "-ext", "SAN=IP:127.0.0.1", "-startdate", "-1d", "-validity", "3650",
+        )
+        keytool("-exportcert", "-file", certificate.absolutePath)
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("integration")) { variant ->
+        val tls = tasks.register<GenerateLoopbackTls>("generateIntegrationLoopbackTls")
+        variant.sources.res!!.addGeneratedSourceDirectory(tls, GenerateLoopbackTls::resourcesDir)
+        variant.androidTest!!.sources.assets!!.addGeneratedSourceDirectory(tls, GenerateLoopbackTls::assetsDir)
+    }
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.01"))

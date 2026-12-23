@@ -10,6 +10,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.security.KeyStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -55,7 +57,18 @@ class Api(
     internal val avatarCache = AvatarCache()
     internal val imagePreviewCache = ImagePreviewCache()
     internal val imagePreviewLimiter = kotlinx.coroutines.sync.Semaphore(1)
-    @Synchronized fun deactivate() { active = false; cookies = emptyList(); avatarCache.clear(); imagePreviewCache.clear(); client.dispatcher.cancelAll(); client.connectionPool.evictAll() }
+    @Synchronized fun deactivate() {
+        if (!active) return
+        active = false
+        cookies = emptyList()
+        avatarCache.clear()
+        imagePreviewCache.clear()
+        // closing an idle TLS socket can write [close_notify] even after the last request finished
+        Dispatchers.IO.asExecutor().execute {
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+        }
+    }
     @Synchronized fun clearSession() { deactivate(); store.clear() }
     @Synchronized internal fun beginSignOut(): Api {
         val revocation = Api(origin, store, cookies, persistCookies = false)

@@ -1,13 +1,17 @@
 package chat.campfire
 
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.net.InetAddress
+import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
@@ -17,7 +21,27 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class TestCampfireServer : Closeable {
+private fun MockWebServer.useLoopbackTls() {
+    val password = "campfire".toCharArray()
+    val store = KeyStore.getInstance("PKCS12")
+    InstrumentationRegistry.getInstrumentation().context.assets.open("loopback.p12").use {
+        store.load(it, password)
+    }
+    val factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+    factory.init(store, password)
+    val context = SSLContext.getInstance("TLS")
+    context.init(factory.keyManagers, null, null)
+    useHttps(context.socketFactory, false)
+}
+
+internal fun MockWebServer.startLoopback(tls: Boolean = true): String {
+    if (tls) useLoopbackTls()
+    start(InetAddress.getByName("127.0.0.1"), 0)
+    val scheme = if (tls) "https" else "http"
+    return "$scheme://127.0.0.1:$port"
+}
+
+internal class TestCampfireServer(tls: Boolean = false) : Closeable {
     private val server = MockWebServer()
     val signIns = LinkedBlockingQueue<JSONObject>()
     val olderRequests = LinkedBlockingQueue<RecordedRequest>()
@@ -40,8 +64,7 @@ internal class TestCampfireServer : Closeable {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = handle(request)
         }
-        server.start(InetAddress.getByName("127.0.0.1"), 0)
-        origin = "http://127.0.0.1:${server.port}"
+        origin = server.startLoopback(tls)
     }
 
     private fun handle(request: RecordedRequest): MockResponse {
@@ -97,7 +120,7 @@ internal class TestCampfireServer : Closeable {
                 MockResponse().addHeader("Content-Type", "text/plain").setBody("Agenda contents")
             }
             "/files/cross-origin" -> MockResponse().setResponseCode(302)
-                .addHeader("Location", "http://localhost:${server.port}/downloads/agenda.txt")
+                .addHeader("Location", "//localhost:${server.port}/downloads/agenda.txt")
             "/cable" -> MockResponse().addHeader("Sec-WebSocket-Protocol", "actioncable-v1-json")
                 .withWebSocketUpgrade(object : WebSocketListener() {
                     override fun onMessage(webSocket: WebSocket, text: String) {

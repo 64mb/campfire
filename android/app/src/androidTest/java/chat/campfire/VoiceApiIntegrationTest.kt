@@ -13,10 +13,10 @@ import java.util.concurrent.TimeUnit
 class VoiceApiIntegrationTest {
     @Test fun signalingUsesRoomRoutesAndTheExistingSession() = runBlocking {
         MockWebServer().use { server ->
-            val base = server.url("/")
-            val origin = base.toString().removeSuffix("/")
-            val store = SessionStore(InstrumentationRegistry.getInstrumentation().targetContext)
-            val cookie = Cookie.Builder().name("session").value("voice-session").hostOnlyDomain(base.host).build()
+            val origin = server.startLoopback()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val store = SessionStore(instrumentation.targetContext)
+            val cookie = Cookie.Builder().name("session").value("voice-session").hostOnlyDomain("127.0.0.1").build()
             val api = Api(origin, store, listOf(cookie))
             val peer = "ef874378-67c4-476d-b121-3c83c0c763f0"
             try {
@@ -72,7 +72,8 @@ class VoiceApiIntegrationTest {
                 assertTrue(JSONObject(requests[1].body.readUtf8()).getBoolean("enabled"))
                 assertEquals("offer", JSONObject(requests[2].body.readUtf8()).getString("sdp"))
             } finally {
-                api.deactivate()
+                // [VoiceCallService] releases its signaling client on the main thread
+                instrumentation.runOnMainSync { api.deactivate() }
             }
         }
     }

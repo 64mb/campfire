@@ -5,6 +5,8 @@
 -keep class kotlinx.coroutines.** { *; }
 # instrumentation calls these app entry points across the separately built apk boundary
 -keep class chat.campfire.Api { *; }
+-keep class chat.campfire.GithubUpdateKt { *; }
+-keep class chat.campfire.GithubRelease { *; }
 -keep class chat.campfire.SessionStore { *; }
 -keep class chat.campfire.Room { *; }
 -keep class chat.campfire.VoiceCall { *; }

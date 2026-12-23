@@ -78,6 +78,7 @@ class VoiceCallIntegrationTest {
                     val cycles = arguments.getString("voiceCycles")?.toInt() ?: 2
                     require(cycles in 2..20)
                     val audio = context.getSystemService(AudioManager::class.java)
+                    val manager = context.getSystemService(NotificationManager::class.java)
                     val originalMode = audio.mode
                     var previousLeave: PendingIntent? = null
                     repeat(cycles) { attempt ->
@@ -94,6 +95,7 @@ class VoiceCallIntegrationTest {
                         instrumentation.waitForIdleSync()
                         assertEquals(joined.generation, VoiceCallService.call.value?.generation)
                         awaitParticipant(api, room, userId, present = true)
+                        if (attempt == 0) checkBackgroundStopDuringCall(scenario, manager)
                         val outputs = checkNotNull(joined.output).devices
                         val speaker = outputs.firstOrNull { it.kind == VoiceOutputKind.Speaker }
                         val earpiece = outputs.firstOrNull { it.kind == VoiceOutputKind.Earpiece }
@@ -122,7 +124,6 @@ class VoiceCallIntegrationTest {
                             VoiceCallService.mute()
                             assertFalse(checkNotNull(VoiceCallService.call.value).muted)
                         }
-                        val manager = context.getSystemService(NotificationManager::class.java)
                         val notification = manager.activeNotifications.single { it.notification.category == Notification.CATEGORY_CALL }
                         val leaveAction = notification.notification.actions.single()
                         previousLeave = leaveAction.actionIntent
@@ -154,6 +155,7 @@ class VoiceCallIntegrationTest {
                     }
                 } finally {
                     instrumentation.runOnMainSync {
+                        BackgroundMode.disable(context)
                         VoiceCallService.stop(context)
                         VoiceCallService.dismissError()
                     }
@@ -167,6 +169,22 @@ class VoiceCallIntegrationTest {
                 api.clearSession()
             }
         }
+    }
+
+    private suspend fun checkBackgroundStopDuringCall(scenario: ActivityScenario<MainActivity>, manager: NotificationManager) {
+        fun backgroundNotification() = manager.activeNotifications.firstOrNull {
+            it.notification.category == Notification.CATEGORY_SERVICE
+        }?.notification
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val connected = context.getString(R.string.background_connected)
+        scenario.onActivity { BackgroundMode.enable(it) }
+        withTimeout(15_000) {
+            while (backgroundNotification()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() != connected) delay(100)
+        }
+        scenario.onActivity { BackgroundMode.disable(it) }
+        withTimeout(5_000) { while (backgroundNotification() != null) delay(50) }
+        assertTrue(checkNotNull(VoiceCallService.call.value).connected)
+        assertTrue(manager.activeNotifications.any { it.notification.category == Notification.CATEGORY_CALL })
     }
 
     private fun clickLabel(node: AccessibilityNodeInfo?, label: String): Boolean {

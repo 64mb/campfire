@@ -51,7 +51,12 @@ cleanup before opening the microphone. Other rooms can start independently. See 
 
 Run the JVM unit tests with `./gradlew :app:testDebugUnitTest`. Build the instrumentation APK with `./gradlew :app:assembleIntegration :app:assembleIntegrationAndroidTest`.
 
-With one unlocked physical Android 15+ device connected over ADB, run `./gradlew :app:connectedIntegrationAndroidTest`. The suite installs under `chat.campfire.integration` with its own preferences and Keystore. It uses a loopback HTTP and WebSocket fixture on the device, so it needs no backend credentials, internet connection, or ADB reverse forwarding.
+With one unlocked Android 15+ device or emulator connected over ADB, run `./gradlew :app:connectedIntegrationAndroidTest`. The suite installs under `chat.campfire.integration` with its own preferences and Keystore. Its on-device HTTP and HTTPS fixtures need no backend credentials, internet connection, or ADB reverse forwarding.
+
+The UI, background connection and voice teardown tests use TLS. Closing an idle HTTPS connection
+can send a final TLS alert, so these tests also catch network writes on the main thread during
+shutdown. Gradle generates a loopback certificate for the integration build. Only the test APK
+contains its private key. The integration app trusts the certificate only for `127.0.0.1`.
 
 To run just the HTTP and WebSocket scenarios, add
 `-Pandroid.testInstrumentationRunnerArguments.class=chat.campfire.ApiIntegrationTest` to the connected test command.
@@ -62,7 +67,8 @@ The instrumentation suite covers session cookies and sign-out, room history and 
 To exercise voice with release optimizations on a physical device, use a dedicated Rust test
 server and account with an accessible voice-enabled room. The test joins and leaves twice by default
 (`voiceCycles` accepts 2–20), checks mute, routing, stale notification actions, background operation,
-rapid cancellation and verifies that the activity survives and the server removes the participant.
+rapid cancellation and switching off background messages during a call. It verifies that the
+activity survives and the server removes the participant.
 The integration APK uses a separate package from the installed app. The minified test build keeps
 the library and application APIs used from the separate test APK. The production release uses
 its own shrinker rules.

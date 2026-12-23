@@ -118,11 +118,11 @@ class VoicePeerIntegrationTest {
                     }
                 }
             }
-            val base = server.url("/")
+            val origin = server.startLoopback()
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 try {
-                    store.save(base.toString().removeSuffix("/"), listOf(
-                        Cookie.Builder().name("session").value("voice").hostOnlyDomain(base.host).build()
+                    store.save(origin, listOf(
+                        Cookie.Builder().name("session").value("voice").hostOnlyDomain("127.0.0.1").build()
                     ))
                     scenario.onActivity { VoiceCallService.join(it, room) }
                     assertTrue(joinStarted.await(15, TimeUnit.SECONDS))

@@ -2,8 +2,10 @@ package chat.campfire
 
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -18,6 +20,25 @@ import org.junit.Test
 
 class ApiIntegrationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun repeatedDeactivationCancelsAnInFlightHttpsRequest() = runBlocking {
+        MockWebServer().use { server ->
+            val client = Api(server.startLoopback(), SessionStore(context))
+            server.enqueue(MockResponse().setHeadersDelay(5, TimeUnit.SECONDS).setBody("{}"))
+            val pending = async(Dispatchers.IO) { runCatching { client.request("/api/v1/me") } }
+            try {
+                assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    client.deactivate()
+                    assertFalse(client.isActive)
+                    client.deactivate()
+                }
+                assertTrue(withTimeout(2_000) { pending.await() }.exceptionOrNull() is IOException)
+            } finally {
+                client.deactivate()
+            }
+        }
+    }
 
     @Test fun cancellingASlowRoomReleasesTheNextSelection() = runBlocking {
         MockWebServer().use { server ->

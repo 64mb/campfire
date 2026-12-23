@@ -61,7 +61,7 @@ class CampfireFlowTest {
         instrumentation.runOnMainSync { BackgroundMode.disable(context) }
         SessionStore(context).clear()
         context.getSharedPreferences("message_cursors", Context.MODE_PRIVATE).edit().clear().commit()
-        server = TestCampfireServer()
+        server = TestCampfireServer(tls = true)
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity {
             activityContext = it
@@ -380,6 +380,24 @@ class CampfireFlowTest {
 
         description(R.string.background_mode).performClick()
         assertBackgroundMessagesStopped()
+    }
+
+    @Test fun rapidBackgroundSwitchTapsKeepMessagesOffAfterReopening() {
+        beginSignedIn()
+        val toggle = description(R.string.background_mode)
+        val label = hasContentDescription(activityContext.getString(R.string.background_mode))
+        repeat(10) {
+            toggle.assertIsOff().performTouchInput { click() }
+            compose.waitUntil(3_000) { compose.onAllNodes(label and isOn()).fetchSemanticsNodes().isNotEmpty() }
+            toggle.assertIsOn().performTouchInput { click() }
+            compose.waitUntil(3_000) { compose.onAllNodes(label and isOff()).fetchSemanticsNodes().isNotEmpty() }
+        }
+        assertBackgroundMessagesStopped()
+        scenario.recreate()
+        scenario.onActivity { activityContext = it }
+        waitForText("General")
+        description(R.string.background_mode).assertIsOff()
+        assertNull(ongoingNotification())
     }
 
     @Test fun stoppingWhileBackgroundServiceIsStartingKeepsTheSignedInActivityOpen() {
