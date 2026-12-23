@@ -20,3 +20,21 @@ without Docker, it runs the local Ruby (see `reference/.ruby-version`) with the 
 installed into `target/reference-bundle`:
 
     cd reference && BUNDLE_PATH=../target/reference-bundle BUNDLE_WITHOUT=development:test bundle install
+
+## Video outputs on Linux arm64
+
+The JPEG encoder in FFmpeg 7.1.5 produces different bytes on amd64 and arm64 for
+`alpha-centuri.mov`. The two WebP transforms in `reference-tools/storage/generate.rb`
+inherit this difference. The poster and the poster from its signed key are identical.
+`storage-video-linux-arm64.json` maps each original checksum in `storage.json` to the exact
+size and checksum for Linux arm64. The test still checks the original files and all
+metadata. An explicit `CAMPFIRE_STORAGE_VECTORS` uses that file's own values on every host.
+
+To reproduce the three pairs, run the storage generator on both architectures using
+the same library versions and compare the video preview blob and its variant blobs.
+For the initial verification we extracted each JPEG with the arguments in
+`VIDEO_PREVIEW_ARGUMENTS` from the official multi-platform image
+`ghcr.io/basecamp/once-campfire-rust@sha256:dfe51c0f17f546ae322552d1e45cbf65bc4fe23eec0b7930a37dde27eda12dee`.
+We passed each JPEG through Ruby's `ImageProcessing::Vips.source(path).convert("webp")`
+with and without `.resize_to_limit(1200, 800)` using image_processing 1.14.0, ruby-vips 2.2.5
+and libvips 8.16.1. The amd64 checksums matched the original Rails vectors.

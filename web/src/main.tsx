@@ -1,5 +1,5 @@
 import { Icon } from "./icons";
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, flush, For, onCleanup, Show } from "solid-js";
 import { render } from "@solidjs/web";
 import { Button } from "~/components/ui/button";
 import { UserAvatar } from "./user-avatar";
@@ -11,6 +11,7 @@ import { MessageBody } from "./message-body";
 import { MessageActions } from "./message-actions";
 import { CreateRoom, Settings } from "./settings";
 import { VoiceControls } from "./voice";
+import { HistoryWindow, messageOrder, overlapsOpeningPage, refreshExtensions, TimelineRequests } from "./timeline";
 import "./style.css";
 
 type Language = "en" | "ru";
@@ -63,10 +64,12 @@ function App() {
   const members = () => detail()?.members ?? [];
   const [preview, setPreview] = createSignal<Attachment>();
   const [drafts, setDrafts] = createSignal<Record<number, string>>({});
+  const pendingSends = new Map<number, { key: string; body: string; file?: File }>();
   const [attachment, setAttachment] = createSignal<File>();
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [results, setResults] = createSignal<Message[]>();
   let session = 0;
+  let loadingInitialRooms = false;
   let request = 0;
   let searchRequest = 0;
   let timeline: HTMLDivElement | undefined;
@@ -100,8 +103,41 @@ function App() {
     return data;
   }
 
+  async function historyPage(id: number, anchor?: number) {
+    const endpoint = `/rooms/${id}/messages`;
+    if (anchor) {
+      try {
+        return await api<MessagePage>(`${endpoint}?around=${anchor}`);
+      } catch (cause) {
+        if (!(cause instanceof RequestError && cause.status === 404)) throw cause;
+      }
+    }
+    return api<MessagePage>(endpoint);
+  }
+
+  let requests = new TimelineRequests();
+  let historyWindow = new HistoryWindow();
+  function updateCursors() {
+    setBefore(historyWindow.before);
+    setAfter(historyWindow.after);
+    const id = selected();
+    if (historyWindow.needsReload && id !== undefined) void openRoom(id, false, roomAnchor).catch(report);
+  }
+
+  function removeMessage(id: number) {
+    historyWindow.remove(id);
+    setMessages(items => items.filter(item => item.id !== id));
+    updateCursors();
+  }
+
+  let roomAnchor: number | undefined;
   async function openRoom(id: number, navigate = true, anchor?: number) {
     const token = ++request;
+    const previous = selected();
+    if (previous !== undefined && pendingSends.get(previous)?.file) pendingSends.delete(previous);
+    requests = new TimelineRequests();
+    historyWindow = new HistoryWindow();
+    roomAnchor = anchor;
     setSelected(id);
     setMessages([]);
     setBefore(null);
@@ -111,14 +147,14 @@ function App() {
     setDetail(undefined);
     closeNav();
     if (navigate) history.pushState(null, "", `/rooms/${id}${anchor ? `#message-${anchor}` : ""}`);
+    const version = requests.begin();
     const [page, detail] = await Promise.all([
-      api<MessagePage>(`/rooms/${id}/messages${anchor ? `?around=${anchor}` : ""}`),
+      historyPage(id, anchor),
       api<{ room: RoomDetail }>(`/rooms/${id}`).catch(() => undefined),
     ]);
     if (token !== request) return;
-    setMessages(page.messages);
-    setBefore(page.before);
-    setAfter(page.after);
+    append(historyWindow.apply(page).filter(message => requests.current(version, message.id)));
+    updateCursors();
     setDetail(detail?.room);
     setSocketRoom(id);
     if (detail) {
@@ -128,7 +164,9 @@ function App() {
       }).catch(() => undefined);
     }
     requestAnimationFrame(() => {
-      if (anchor) document.getElementById(`message-${anchor}`)?.scrollIntoView({ block: "center" });
+      if (token !== request) return;
+      const target = anchor && document.getElementById(`message-${anchor}`);
+      if (target) target.scrollIntoView({ block: "center" });
       else if (timeline) timeline.scrollTop = timeline.scrollHeight;
     });
   }
@@ -138,9 +176,12 @@ function App() {
     location.pathname.match(/^\/rooms\/\d+\/messages\/(\d+)\/?$/)?.[1]) || undefined;
   const firstRoom = (available: Room[]) => available.find(item => item.involvement !== "invisible")?.id;
   async function enter(current: User) {
-    ++session;
+    const token = ++session;
+    loadingInitialRooms = true;
     setUser(current);
-    const data = await loadRooms();
+    const data = await loadRooms().finally(() => {
+      if (token === session) loadingInitialRooms = false;
+    });
     if (!data) return;
     const pathRoom = data.rooms.find(item => item.id === roomFromPath())?.id;
     const remembered = data.rooms.find(item => item.id === data.last_room_id && item.involvement !== "invisible")?.id;
@@ -190,6 +231,7 @@ function App() {
       setMessages([]);
       setDetail(undefined);
       setDrafts({});
+      pendingSends.clear();
       setBusy(false);
       setAttachment(undefined);
       setShowPassword(false);
@@ -201,8 +243,31 @@ function App() {
     setMessages(previous => {
       const byId = new Map(previous.filter(keep).map(message => [message.id, message]));
       for (const message of incoming) byId.set(message.id, message);
-      return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
+      return [...byId.values()].sort(messageOrder);
     });
+  }
+
+  function rememberReadingPosition() {
+    const log = timeline;
+    if (!log) return;
+    const viewport = log.getBoundingClientRect();
+    const visible: { id: string; bottom: number }[] = [];
+    for (const row of log.querySelectorAll(":scope > article")) {
+      const bounds = row.getBoundingClientRect();
+      if (bounds.top >= viewport.bottom) break;
+      if (bounds.bottom > viewport.top) visible.push({ id: row.id, bottom: bounds.bottom });
+    }
+    return () => {
+      flush();
+      // the refreshed page can replace nodes, delete a row or hide its author header
+      for (const { id, bottom } of visible) {
+        const row = document.getElementById(id);
+        if (row && log.contains(row)) {
+          log.scrollTop += row.getBoundingClientRect().bottom - bottom;
+          break;
+        }
+      }
+    };
   }
 
   async function paginate(direction: "before" | "after") {
@@ -210,22 +275,36 @@ function App() {
     const current = direction === "before" ? before : after;
     const cursor = current();
     if (id === undefined || cursor === null || !timeline) return;
+    const token = request;
+    const valid = requests.beginPagination();
     try {
       const page = await api<MessagePage>(`/rooms/${id}/messages?${direction}=${cursor}`);
-      if (id !== selected() || cursor !== current() || !timeline) return;
-      const previousHeight = timeline.scrollHeight;
-      append(page.messages);
-      if (direction === "before") {
-        setBefore(page.before);
-        requestAnimationFrame(() => { if (timeline && selected() === id) timeline.scrollTop += timeline.scrollHeight - previousHeight; });
-      } else setAfter(page.after);
-    } catch (cause) { report(cause); }
+      if (token !== request || !valid() || id !== selected() || cursor !== current() || !timeline) return;
+      const restore = direction === "before" ? rememberReadingPosition() : undefined;
+      append(historyWindow.apply(page, direction).filter(message => valid(message.id)));
+      updateCursors();
+      restore?.();
+    } catch (cause) {
+      if (token !== request || !valid() || id !== selected() || cursor !== current()) return;
+      if (cause instanceof RequestError && cause.status === 404) {
+        requests.begin(cursor);
+        removeMessage(cursor);
+      } else report(cause);
+    }
   }
 
   const draft = () => drafts()[selected() ?? 0] ?? "";
   function saveDraft(id: number, value: string) {
     setDrafts(previous => ({ ...previous, [id]: value }));
   }
+  function beginUpdate() {
+    const live = requests;
+    const commit = live.beginMutation();
+    return (message: Message) => {
+      if (live === requests && selected() === message.room.id && commit(message.id)) append([message]);
+    };
+  }
+
   async function sendBody(bodyText: string) {
     const id = selected();
     const previousDraft = draft();
@@ -234,19 +313,29 @@ function App() {
       throw new Error("Cannot submit the draft");
     }
     setBusy(true);
+    setError("");
+    const update = beginUpdate();
     const token = session;
     try {
       const body = new FormData();
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      body.set("client_message_id", Array.from(bytes, octet => octet.toString(16).padStart(2, "0")).join(""));
+      // the server may have saved the message before its response was lost
+      let pending = pendingSends.get(id);
+      if (!pending || pending.body !== bodyText || pending.file !== file) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        const key = Array.from(bytes, octet => octet.toString(16).padStart(2, "0")).join("");
+        pending = { key, body: bodyText, file };
+        pendingSends.set(id, pending);
+      }
+      body.set("client_message_id", pending.key);
       body.set("body", bodyText);
       if (file) body.set("attachment", file);
       const message = await api<Message>(`/rooms/${id}/messages`, { method: "POST", body });
       if (token !== session) return;
+      pendingSends.delete(id);
       if (drafts()[id] === previousDraft) saveDraft(id, "");
       if (id === selected()) {
         if (attachment() === file) setAttachment(undefined);
-        append([message]);
+        update(message);
         requestAnimationFrame(() => { if (timeline && selected() === id) timeline.scrollTop = timeline.scrollHeight; });
       }
     } finally { if (token === session) setBusy(false); }
@@ -289,9 +378,12 @@ function App() {
       const roomChannels = ["RoomsListChannel", "ReadRoomsChannel", "UnreadRoomsChannel"].map(channel => JSON.stringify({ channel }));
       const messageSubscription = id === undefined ? undefined : JSON.stringify({ channel: "MobileRoomChannel", room_id: id });
       const identifiers = messageSubscription ? [...roomChannels, messageSubscription] : roomChannels;
-      let firstConnection = true;
-      const seen = new Map<number, number>();
-      let update = 0;
+      const anchor = roomAnchor;
+      const live = requests;
+      // reserve the first snapshot before the user can extend the initial page
+      let initial = id === undefined ? undefined : {
+        version: live.begin(), before: before(), after: after(), ids: new Set(messages().map(message => message.id)),
+      };
       let detailRequest = 0;
       let appliedDetail = 0;
       let roomsRequest = 0;
@@ -316,7 +408,7 @@ function App() {
           if (!active || version <= appliedRooms) return;
           appliedRooms = version;
           setRooms(data.rooms);
-          if (selected() === id && !data.rooms.some(item => item.id === id)) {
+          if (!loadingInitialRooms && selected() === id && !data.rooms.some(item => item.id === id)) {
             const next = firstRoom(data.rooms);
             if (next !== undefined) await openRoom(next);
             else {
@@ -332,35 +424,43 @@ function App() {
           // retry on the next room event or reconnect
         }
       };
-      async function refresh(messageId?: number, reconcile = false) {
+      async function refresh(messageId?: number) {
         if (id === undefined) return;
-        const version = ++update;
-        if (messageId) seen.set(messageId, version);
-        const shouldFollow = timeline && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
+        const opening = messageId === undefined ? initial : undefined;
+        if (opening) initial = undefined;
+        const version = opening?.version ?? live.begin(messageId);
+        const current = () => active && selected() === id && live === requests && live.current(version, messageId);
+        const nearEnd = () => !!timeline && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
+        let shouldFollow: boolean;
         try {
           if (messageId) {
             const message = await api<Message>(`/rooms/${id}/messages/${messageId}`);
-            if (active && selected() === id && seen.get(messageId) === version) append([message]);
+            if (!current()) return;
+            shouldFollow = nearEnd();
+            append([message]);
           } else {
-            const anchor = anchorFromPath();
-            const endpoint = `/rooms/${id}/messages`;
-            const page = await api<MessagePage>(anchor ? `${endpoint}?around=${anchor}` : endpoint).catch(cause => {
-              if (anchor && cause instanceof RequestError && cause.status === 404) return api<MessagePage>(endpoint);
-              throw cause;
-            });
-            if (active && selected() === id) {
-              if (reconcile) {
-                setBefore(page.before);
-                setAfter(page.after);
-              }
-              append(page.messages.filter(message => (seen.get(message.id) ?? 0) <= version),
-                message => !reconcile || (seen.get(message.id) ?? 0) > version);
-            }
+            const page = await historyPage(id, anchor);
+            if (!current()) return;
+            const refreshed = opening && overlapsOpeningPage(opening.ids, page.messages, anchor)
+              ? await refreshExtensions(page,
+                () => current() && opening.before !== historyWindow.before ? historyWindow.rows[0] : undefined,
+                () => current() && opening.after !== historyWindow.after ? historyWindow.rows.at(-1) : undefined,
+                (direction, cursor) => api<MessagePage>(`/rooms/${id}/messages?${direction}=${cursor}`))
+              : page;
+            if (!current() || !live.reconcile(version)) return;
+            shouldFollow = !anchor && nearEnd();
+            const restore = shouldFollow ? undefined : rememberReadingPosition();
+            append(historyWindow.apply(refreshed).filter(message => live.current(version, message.id)),
+              message => !live.current(version, message.id));
+            updateCursors();
+            restore?.();
           }
-          if (active && shouldFollow) requestAnimationFrame(() => { if (timeline && selected() === id) timeline.scrollTop = timeline.scrollHeight; });
+          if (shouldFollow) {
+            requestAnimationFrame(() => { if (timeline && current()) timeline.scrollTop = timeline.scrollHeight; });
+          }
         } catch (cause) {
-          if (active && selected() === id && messageId && seen.get(messageId) === version && cause instanceof RequestError && cause.status === 404) {
-            setMessages(previous => previous.filter(message => message.id !== messageId));
+          if (messageId && current() && cause instanceof RequestError && cause.status === 404) {
+            removeMessage(messageId);
           }
         }
       }
@@ -381,8 +481,8 @@ function App() {
           if (data.type === "confirm_subscription") {
             delay = 300;
             if (messageSubscription && data.identifier === messageSubscription) {
-              if (!firstConnection || !anchorFromPath()) void refresh(undefined, !firstConnection);
-              firstConnection = false;
+              // cover deletions between the initial history response and subscription confirmation
+              void refresh();
             }
             if (data.identifier === roomChannels[0]) {
               void syncRooms();
@@ -582,8 +682,12 @@ function App() {
                         <a class="file" href={file().url} download><Icon name="file" />{file().filename}<Icon name="download" /></a>
                     }</Show>
                     <MessageActions message={message} current={user()!} text={text}
-                      update={updated => { if (selected() === updated.room.id) append([updated]); }}
-                      remove={id => setMessages(items => items.filter(item => item.id !== id))} />
+                      beginUpdate={beginUpdate}
+                      remove={id => {
+                        if (selected() !== message.room.id) return;
+                        requests.begin(id);
+                        removeMessage(id);
+                      }} />
                   </div>
                 </article>;
               }}</For>

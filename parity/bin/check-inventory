@@ -70,8 +70,11 @@ class Browser
 
   def sign_in(email, password)
     res, _ = request(:get, "/session/new")
-    token = res.body[/name="authenticity_token" value="([^"]+)"/, 1] or raise "no CSRF token on /session/new"
-    res, uri = request(:post, "/session", form: { "authenticity_token" => token, "email_address" => email, "password" => password })
+    # the reference form provides [authenticity_token], while the Rust server checks [Sec-Fetch-Site]
+    token = res.body[/name="authenticity_token" value="([^"]+)"/, 1]
+    @headers["Sec-Fetch-Site"] = "same-origin"
+    form = { "authenticity_token" => token, "email_address" => email, "password" => password }.compact
+    res, uri = request(:post, "/session", form: form)
     raise "sign in as #{email} failed (#{res.code} #{uri.path})" if uri.path == "/session" || uri.path == "/session/new"
   end
 end

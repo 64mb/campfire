@@ -172,3 +172,27 @@ async fn shutdown_performs_what_is_queued_and_then_takes_no_more() {
     ids.sort();
     assert_eq!(ids, [1, 2, 3, 4, 5]);
 }
+
+#[tokio::test]
+async fn shutdown_cancels_stalled_and_queued_work_at_the_deadline() {
+    let (booted, _dir) = app().await;
+    let (jobs, queue) = Jobs::new(2);
+    let runner = start(queue, booted.app.clone(), Registry::default(), 1);
+    let (started, running) = tokio::sync::oneshot::channel();
+    let (mut release, stalled) = tokio::sync::oneshot::channel();
+    let (done, queued) = tokio::sync::oneshot::channel();
+    jobs.perform_later("Stalled", async move {
+        started.send(()).unwrap();
+        stalled.await?;
+        Ok(())
+    });
+    jobs.perform_later("Queued", async move {
+        done.send(()).unwrap();
+        Ok(())
+    });
+    running.await.unwrap();
+    runner.shutdown(Duration::ZERO).await;
+    tokio::time::timeout(Duration::from_secs(2), release.closed()).await.unwrap();
+    assert!(queued.await.is_err());
+    assert!(jobs.queues[&JobKind::AdHoc].is_closed());
+}

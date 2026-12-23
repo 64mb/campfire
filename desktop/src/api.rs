@@ -88,7 +88,18 @@ pub struct Api {
 }
 
 #[derive(Deserialize)]
+pub struct IceServer {
+    pub urls: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub credential: String,
+}
+
+#[derive(Deserialize)]
 pub struct VoiceStatus {
+    #[serde(default)]
+    pub ice_servers: Vec<IceServer>,
     pub available: bool,
     pub enabled: bool,
     #[cfg(test)]

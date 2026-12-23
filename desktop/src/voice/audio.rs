@@ -11,6 +11,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::api::Result;
 
+mod echo;
+
 pub const RATE: u32 = 48_000;
 pub const FRAME: usize = RATE as usize / 50;
 
@@ -20,6 +22,7 @@ pub struct Audio {
     capture: Consumer<(u64, f32)>,
     speaker: Producer<f32>,
     resample_output: Resampler,
+    echo: Option<echo::Canceller>,
     fault: Arc<AtomicBool>,
 }
 
@@ -40,11 +43,17 @@ impl Audio {
             SampleFormat::I32 => build_input::<i32>(&mic, &input, record, fault.clone(), mic_epoch),
             _ => return Err("Unsupported microphone sample format".into()),
         }?;
+        let (reference, echo) = if std::env::var("CAMPFIRE_VOICE_AEC").as_deref() == Ok("1") {
+            let (reference, echo) = echo::pair(output.sample_rate());
+            (Some(reference), Some(echo))
+        } else {
+            (None, None)
+        };
         let output_stream = match output.sample_format() {
-            SampleFormat::F32 => build_output::<f32>(&speakers, &output, play, fault.clone()),
-            SampleFormat::I16 => build_output::<i16>(&speakers, &output, play, fault.clone()),
-            SampleFormat::U16 => build_output::<u16>(&speakers, &output, play, fault.clone()),
-            SampleFormat::I32 => build_output::<i32>(&speakers, &output, play, fault.clone()),
+            SampleFormat::F32 => build_output::<f32>(&speakers, &output, play, reference, fault.clone()),
+            SampleFormat::I16 => build_output::<i16>(&speakers, &output, play, reference, fault.clone()),
+            SampleFormat::U16 => build_output::<u16>(&speakers, &output, play, reference, fault.clone()),
+            SampleFormat::I32 => build_output::<i32>(&speakers, &output, play, reference, fault.clone()),
             _ => return Err("Unsupported speaker sample format".into()),
         }?;
         output_stream.play().map_err(|_| "Could not start voice playback")?;
@@ -54,13 +63,18 @@ impl Audio {
             _output: output_stream,
             capture,
             speaker,
+            echo,
             resample_output: Resampler::new(RATE, output.sample_rate()),
             fault,
         })
     }
 
     pub fn capture(&mut self, epoch: u64) -> [f32; FRAME] {
-        capture_frame(&mut self.capture, epoch)
+        let mut frame = capture_frame(&mut self.capture, epoch);
+        if let Some(echo) = &mut self.echo {
+            echo.process(epoch, &mut frame);
+        }
+        frame
     }
 
     pub fn play(&mut self, frame: &[f32]) {
@@ -154,14 +168,23 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     device: &Device,
     config: &SupportedStreamConfig,
     mut play: Consumer<f32>,
+    mut reference: Option<echo::Reference>,
     fault: Arc<AtomicBool>,
-) -> Result<Stream> {
+) -> Result<Stream>
+where
+    f32: FromSample<T>,
+{
     let channels = usize::from(config.channels());
     let cushion = config.sample_rate() as usize / 50;
     device
         .build_output_stream(
             config.config(),
-            move |output: &mut [T], _| fill_output(&mut play, output, channels, cushion),
+            move |output: &mut [T], _| {
+                fill_output(&mut play, output, channels, cushion);
+                if let Some(reference) = &mut reference {
+                    reference.record(output, channels);
+                }
+            },
             move |_| fault.store(true, Ordering::Release),
             None,
         )
@@ -243,6 +266,25 @@ mod tests {
         assert!(!gate.accepts(2, timestamp(11, 8)));
         assert!(!gate.accepts(2, timestamp(12, 9)));
         assert!(gate.accepts(2, timestamp(13, 10)));
+    }
+
+    #[test]
+    fn stalled_transport_discards_the_full_capture_ring_without_changing_mute() {
+        use super::super::{Control, FRAME_TIME, capture_epoch};
+
+        let control = Control::default();
+        assert_eq!(capture_epoch(&control, FRAME_TIME * 4), 3);
+        control.mic_epoch.store(4, Ordering::Release);
+        let (mut record, mut capture) = RingBuffer::new(FRAME * 3);
+        for _ in 0..FRAME * 3 {
+            record.push((4, 0.9)).unwrap();
+        }
+        assert!(record.push((4, 0.2)).is_err());
+        let epoch = capture_epoch(&control, FRAME_TIME * 4);
+        assert_eq!(epoch, 6);
+        assert_eq!(capture_frame(&mut capture, epoch), [0.0; FRAME]);
+        record.push((epoch, 0.2)).unwrap();
+        assert_eq!(capture_frame(&mut capture, capture_epoch(&control, FRAME_TIME / 2))[0], 0.2);
     }
 
     #[test]

@@ -123,13 +123,26 @@ path. See the [design notes](docs/voice-research.md).
 
 ## Known differences
 
+- [Desktop](desktop/README.md) supports authenticated Campfire TURN over IPv4 UDP
+  and opt-in AEC3 echo cancellation with `CAMPFIRE_VOICE_AEC=1`. It bounds concurrent room
+  selections and prioritizes the last waiting room. [Android](android/README.md) can reuse
+  previously loaded history when a notification identifies changes on the latest page.
+  It reconciles the loaded history on reconnect and releases local audio while an earlier
+  call's server cleanup finishes.
+
 - Set `CAMPFIRE_SOLID_WEB=true` to serve the embedded Solid interface on the home,
   room, message, sign-in, first-run and invitation pages. The production image includes the
   client. For local builds, run `npm ci` and `npm run build` in `web/`, then set
   `CAMPFIRE_WEB_DIST` to the absolute path of `web/dist` when running Cargo. The
   sidebar separates channels and direct messages, with members listed under the active
   channel. It refreshes the active member list over Action Cable when someone registers by
-  invitation, without marking the room as visited again. New messages are not labeled edited
+  invitation, without marking the room as visited again. After subscribing it fetches the
+  current page again, including on deep links, to catch deletions during page load. A link to
+  a deleted message opens the latest page. When pagination overlaps the first refresh, the
+  client rechecks both ends of the loaded history and keeps the visible text in place.
+  Retrying an unchanged draft after a lost response
+  reuses its client message ID while that draft and attachment remain in memory.
+  New messages are not labeled edited
   merely because their attachments or reactions touched the message timestamp. The Solid client
   uses neutral generated avatars and a monochrome default logo. The
   client shell is served with `Cache-Control: no-store`, and its hashed assets use
@@ -189,6 +202,8 @@ behavior changes and compatibility limits are listed below.
   still work, but HTTPS forms require a browser that sends the header (Safari 16.4 or newer).
 - **Jobs:** Redis and Resque are replaced by in-process queues with `JOB_CONCURRENCY` workers per
   job kind. Queued pushes and webhooks are lost on a crash; slow webhooks don't block pushes.
+  At shutdown, workers drain their queues until the grace period expires, then the server
+  requests cancellation of unfinished workers.
 - **Push:** invalid VAPID keys disable push at boot. Subscriptions survive TLS/configuration
   failures and are deleted only on 404/410 or an invalid subscription P-256 key. Notification
   bodies are truncated with an ellipsis at 3 KB and titles at 256 bytes. `VAPID_SUBJECT` is configurable.
@@ -211,8 +226,12 @@ behavior changes and compatibility limits are listed below.
 - **SQLite:** boot adds `index_messages_on_room_id_and_created_at` and
   `index_messages_on_room_id_and_updated_at` if missing. They remain compatible with Rails.
   Memory mapping is disabled; reads use SQLite's page cache.
+- **History:** message pages use `(created_at, id)` order. Messages that share a timestamp
+  with the cursor remain reachable in both directions, including through the bot and native APIs.
 - **Media formats:** libvips 8.16.1 and ffmpeg 7.1.5 use the Rails image's Debian sources, with
-  byte-identical thumbnails, posters and metadata for supported formats. libvips omits loaders
+  byte comparisons against the [reference vectors](vectors/README.md#video-outputs-on-linux-arm64).
+  FFmpeg produces architecture-specific JPEG previews on Linux arm64 and amd64. The WebP
+  posters derived from them also differ. libvips omits loaders
   Rails already blocks. ffmpeg omits external-library-only formats: tracker modules, game-console
   music, JPEG XL/SVG frames, codec2, teletext and DASH/IMF. Tracker/game-console uploads lack
   duration and bit rate. Unused encoders, muxers, hardware and network support are omitted.
@@ -232,7 +251,8 @@ behavior changes and compatibility limits are listed below.
   fail delivery without posting a response.
 - **Front server:** `TARGET_PORT` binds loopback and enforces front-server timeouts and
   `MAX_REQUEST_BODY`. Cache keys count toward `CACHE_SIZE`, preserve raw paths/queries, skip URIs
-  over 2 KB and forward range requests. Idle HTTP/1 connections close at the shorter of
+  over 2 KB and forward range requests. Replacing an entry counts only the change in size
+  when deciding whether to evict other responses. Idle HTTP/1 connections close at the shorter of
   `HTTP_IDLE_TIMEOUT` and `HTTP_READ_TIMEOUT` until request headers arrive (30 seconds with defaults,
   60 with image settings); HTTP/2 uses the idle timeout. Response header lines containing DEL are omitted.
 - **Passwords:** bcrypt runs outside database connections/transactions. Unknown emails still

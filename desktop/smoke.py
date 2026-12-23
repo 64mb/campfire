@@ -65,7 +65,7 @@ def seed(storage, base):
 
 
 @contextmanager
-def voice_fixture(address="127.0.0.1", *, solid=False):
+def voice_fixture(address="127.0.0.1", *, solid=False, turn=False):
     backend = Path(os.environ.get("CAMPFIRE_FIXTURE_SERVER", ROOT / "target" / "debug" / "campfire")).resolve()
     if not backend.is_file():
         build = 'CAMPFIRE_WEB_DIST="$PWD/web/dist" cargo build -p campfire' if solid else 'cargo build -p campfire'
@@ -79,6 +79,12 @@ def voice_fixture(address="127.0.0.1", *, solid=False):
         environment.update(SECRET_KEY_BASE=secrets.token_hex(64), DISABLE_SSL="1", HTTP_PORT="0",
                            TARGET_PORT=str(port), TARGET_BIND="127.0.0.1", CAMPFIRE_STORAGE_PATH=str(storage),
                            CAMPFIRE_VOICE_BIND=f"{address}:{udp}", CAMPFIRE_VOICE_ADVERTISE=f"{address}:{udp}")
+        if turn:
+            turn_port = free_port(socket.SOCK_DGRAM)
+            while turn_port == udp:
+                turn_port = free_port(socket.SOCK_DGRAM)
+            relay = f"{address}:{turn_port}"
+            environment.update(CAMPFIRE_VOICE_TURN_BIND=relay, CAMPFIRE_VOICE_TURN_ADVERTISE=relay)
         if solid:
             environment['CAMPFIRE_SOLID_WEB'] = 'true'
         logfile = Path(temp) / "server.log"
@@ -106,6 +112,6 @@ def voice_fixture(address="127.0.0.1", *, solid=False):
 
 
 if __name__ == "__main__":
-    with voice_fixture() as fixture:
+    with voice_fixture(turn=True) as fixture:
         subprocess.run(["cargo", "test", "--locked", "--manifest-path", str(MANIFEST), "--",
                         "--include-ignored", "--test-threads=1"], cwd=ROOT, env=fixture, check=True)

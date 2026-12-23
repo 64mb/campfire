@@ -230,9 +230,20 @@ fn detects_returned_microphone_mixed_with_remote_audio() {
 #[test]
 #[ignore = "requires a loopback Campfire backend with two test users and a voice-enabled room"]
 fn exchanges_opus_between_two_desktop_clients_and_leaves() {
+    exchange(false);
+}
+
+#[test]
+#[ignore = "requires a loopback Campfire backend with UDP TURN enabled"]
+fn exchanges_opus_over_turn_when_direct_udp_is_blocked() {
+    exchange(true);
+}
+
+fn exchange(block_direct: bool) {
     let (room, apis) = crate::api::fixture();
-    let controls = [Control::default(), Control::default()];
+    let controls = [(); 2].map(|_| Control { block_direct, ..Control::default() });
     let heard = [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))];
+    let started = Instant::now();
     let both_heard = || heard.iter().all(|count| count.load(Ordering::Acquire) >= 25);
     let notifications = Notifications::default();
     thread::scope(|scope| {
@@ -252,11 +263,30 @@ fn exchanges_opus_between_two_desktop_clients_and_leaves() {
             }
             thread::sleep(Duration::from_millis(10));
         }
+        println!("blocked direct={block_direct}, time to 25 remote frames on both ends={:?}", started.elapsed());
         controls.iter().for_each(|control| control.stop.store(true, Ordering::Release));
         for call in calls {
             call.join().unwrap().unwrap();
         }
     });
     assert!(both_heard(), "both calls must receive at least 25 frames of the other client's Opus audio");
+    assert!(apis[0].voice_status(room).unwrap().participants.is_empty());
+}
+
+#[test]
+#[ignore = "requires a loopback Campfire backend with UDP TURN enabled"]
+fn silent_udp_paths_time_out_without_opening_the_microphone() {
+    let (room, apis) = crate::api::fixture();
+    let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let control = Control { block_direct: true, turn_destination: Some(sink.local_addr().unwrap()), ..Control::default() };
+    let started = Instant::now();
+    let error = run(&apis[0], room, &control, &Notifications::default(), || -> Result<Tone> {
+        panic!("no media device should start until ICE connects")
+    })
+    .unwrap_err();
+    assert!(error.contains("could not connect over UDP"), "{error}");
+    assert!(started.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(5));
+    sink.set_nonblocking(true).unwrap();
+    assert!(sink.recv_from(&mut [0; 2048]).is_ok(), "the relay must have been tried");
     assert!(apis[0].voice_status(room).unwrap().participants.is_empty());
 }

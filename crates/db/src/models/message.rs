@@ -135,30 +135,33 @@ impl Message {
         query_one(conn, &sql, [user_id, id], Self::from_row)?.or_not_found("Message")
     }
 
-    // Message::Pagination
+    // unlike reference/app/models/message/pagination.rb, break [created_at] ties with [id]
+    // preserve SQLite's exact fractional digits, falling back to [message.created_at] if deleted during the read
+    const CURSOR: &str = "(COALESCE((SELECT created_at FROM messages WHERE id = ?2), ?3), ?2)";
 
     /// `room.messages.last_page`: the newest 40, oldest first.
     pub fn last_page(conn: &Connection, room_id: i64) -> Result<Vec<Self>> {
-        let sql = format!(r#"{SELECT_IN_ROOM} ORDER BY "messages"."created_at" DESC LIMIT {PAGE_SIZE}"#);
+        let sql = format!(r#"{SELECT_IN_ROOM} ORDER BY created_at DESC, id DESC LIMIT {PAGE_SIZE}"#);
         Ok(reversed(query_all(conn, &sql, [room_id], Self::from_row)?))
     }
 
     /// `room.messages.first_page`
     pub fn first_page(conn: &Connection, room_id: i64) -> Result<Vec<Self>> {
-        let sql = format!(r#"{SELECT_IN_ROOM} ORDER BY "messages"."created_at" ASC LIMIT {PAGE_SIZE}"#);
+        let sql = format!(r#"{SELECT_IN_ROOM} ORDER BY created_at ASC, id ASC LIMIT {PAGE_SIZE}"#);
         query_all(conn, &sql, [room_id], Self::from_row)
     }
 
     /// `room.messages.page_before(message)`
     pub fn page_before(conn: &Connection, room_id: i64, message: &Message) -> Result<Vec<Self>> {
-        let sql = format!(r#"{SELECT_IN_ROOM} AND (created_at < ?) ORDER BY "messages"."created_at" DESC LIMIT {PAGE_SIZE}"#);
-        Ok(reversed(query_all(conn, &sql, params![room_id, message.created_at], Self::from_row)?))
+        let sql =
+            format!(r#"{SELECT_IN_ROOM} AND (created_at, id) < {} ORDER BY created_at DESC, id DESC LIMIT {PAGE_SIZE}"#, Self::CURSOR);
+        Ok(reversed(query_all(conn, &sql, params![room_id, message.id, message.created_at], Self::from_row)?))
     }
 
     /// `room.messages.page_after(message)`
     pub fn page_after(conn: &Connection, room_id: i64, message: &Message) -> Result<Vec<Self>> {
-        let sql = format!(r#"{SELECT_IN_ROOM} AND (created_at > ?) ORDER BY "messages"."created_at" ASC LIMIT {PAGE_SIZE}"#);
-        query_all(conn, &sql, params![room_id, message.created_at], Self::from_row)
+        let sql = format!(r#"{SELECT_IN_ROOM} AND (created_at, id) > {} ORDER BY created_at ASC, id ASC LIMIT {PAGE_SIZE}"#, Self::CURSOR);
+        query_all(conn, &sql, params![room_id, message.id, message.created_at], Self::from_row)
     }
 
     /// `room.messages.page_around(message)`: up to 40 before, the message, up to 40 after.
@@ -171,7 +174,7 @@ impl Message {
 
     /// `room.messages.page_created_since(time)`
     pub fn page_created_since(conn: &Connection, room_id: i64, time: Timestamp) -> Result<Vec<Self>> {
-        let sql = format!(r#"{SELECT_IN_ROOM} AND (created_at > ?) ORDER BY "messages"."created_at" ASC LIMIT {PAGE_SIZE}"#);
+        let sql = format!(r#"{SELECT_IN_ROOM} AND created_at > ? ORDER BY created_at ASC, id ASC LIMIT {PAGE_SIZE}"#);
         query_all(conn, &sql, params![room_id, time], Self::from_row)
     }
 
@@ -188,8 +191,8 @@ impl Message {
     pub fn exists_before(conn: &Connection, room_id: i64, message: &Message) -> Result<bool> {
         sql::exists(
             conn,
-            r#"SELECT 1 FROM "messages" WHERE "messages"."room_id" = ? AND (created_at < ?) LIMIT 1"#,
-            params![room_id, message.created_at],
+            &format!("SELECT 1 FROM messages WHERE room_id = ? AND (created_at, id) < {} LIMIT 1", Self::CURSOR),
+            params![room_id, message.id, message.created_at],
         )
     }
 
@@ -197,8 +200,8 @@ impl Message {
     pub fn exists_after(conn: &Connection, room_id: i64, message: &Message) -> Result<bool> {
         sql::exists(
             conn,
-            r#"SELECT 1 FROM "messages" WHERE "messages"."room_id" = ? AND (created_at > ?) LIMIT 1"#,
-            params![room_id, message.created_at],
+            &format!("SELECT 1 FROM messages WHERE room_id = ? AND (created_at, id) > {} LIMIT 1", Self::CURSOR),
+            params![room_id, message.id, message.created_at],
         )
     }
 
@@ -510,7 +513,7 @@ fn search_index_page(conn: &Connection, user_id: i64, query: &str) -> Result<Opt
 /// room by `(room_id, created_at)` looking for them.
 pub(crate) fn page_updated_since_sql(excluding: usize) -> String {
     let without = if excluding == 0 { String::new() } else { format!(r#" AND "messages"."id" NOT IN ({})"#, placeholders(excluding)) };
-    format!(r#"{SELECT_IN_ROOM}{without} AND (updated_at > ?) ORDER BY +"messages"."created_at" DESC LIMIT {PAGE_SIZE}"#)
+    format!(r#"{SELECT_IN_ROOM}{without} AND (updated_at > ?) ORDER BY +"messages"."created_at" DESC, id DESC LIMIT {PAGE_SIZE}"#)
 }
 
 fn reversed<T>(mut rows: Vec<T>) -> Vec<T> {

@@ -92,7 +92,11 @@ impl MemoryCache {
             return;
         }
         let limit = inner.capacity - item_size;
-        while inner.size > limit && !inner.keys.is_empty() {
+        while inner.size > limit {
+            // replacing this key releases its old size, unless an eviction already removed it
+            if inner.items.get(key.as_str()).is_some_and(|old| inner.size - old.size <= limit) {
+                break;
+            }
             inner.evict_oldest_item(now);
         }
         let key: Arc<str> = key.into();
@@ -352,6 +356,23 @@ mod tests {
 
         cache.set("c".into(), response_of_size(item as usize - 30), now + Duration::from_secs(10), now);
         assert!(cache.size() <= 2 * item);
+    }
+
+    #[test]
+    fn replacing_an_entry_in_a_full_cache_keeps_the_other_responses() {
+        let now = Instant::now();
+        let item = ENTRY_OVERHEAD + 50;
+        let cache = MemoryCache::new(4 * item as i64, item as i64);
+        for key in ["a", "b", "c", "d"] {
+            cache.set(key.into(), response_of_size(item), now + Duration::from_secs(10), now);
+        }
+        for _ in 0..10 {
+            cache.set("d".into(), response_of_size(item), now + Duration::from_secs(20), now);
+            assert_eq!(cache.size(), 4 * item as i64);
+        }
+        for key in ["a", "b", "c", "d"] {
+            assert!(cache.get(key, now).is_some());
+        }
     }
 
     #[test]

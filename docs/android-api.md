@@ -15,9 +15,10 @@ must restrict cookies and authenticated requests to this origin. JSON requests u
 | `GET /api/v1/rooms/:room_id/messages` | Message page described below |
 | `POST /api/v1/rooms/:room_id/messages` | Created message with 201, repeated request with 200 |
 
-Message pages contain `messages`, `before` and `after`. Messages are ordered oldest first. The
-initial page is the latest 40 messages. Supply `?before=<message ID>` or `?after=<message ID>` to
-page; non-null response cursors indicate that further pages exist. A cursor must belong to the room.
+Message pages contain `messages`, `before` and `after`. Messages are ordered by creation time,
+oldest first, with increasing message ID for equal timestamps. The initial page is the latest 40
+messages. Supply `?before=<message ID>` or `?after=<message ID>` to page through history.
+Non-null cursors indicate that further pages exist. A cursor must belong to the room.
 An empty page is 200 with an empty list. Missing/expired authentication returns 401 and inaccessible
 rooms return 404.
 
@@ -39,6 +40,10 @@ Connect to `/cable` with the session cookie and the Action Cable JSON protocol. 
 edit or deletion produces `{ "type": "messages_changed", "room_id": 123, "message_id": 456 }`.
 Refetch the latest JSON page on invalidation and reconnect, replacing the displayed latest page so
 edits and deletions are reconciled. Paginated older history must be reloaded when revisited.
+The Android foreground client batches up to 40 distinct changed IDs. When the latest
+page overlaps the loaded timeline and contains every changed ID, the client replaces the
+overlapping suffix and preserves the earlier cursor. On a new subscription, an unknown
+change, a missing ID or overflow it reloads the displayed range, including older pages.
 Membership changes disconnect existing connections; replayed subscriptions recheck room access.
 Session removal and user bans use the existing revocation behavior.
 

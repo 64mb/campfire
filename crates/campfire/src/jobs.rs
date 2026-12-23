@@ -193,9 +193,13 @@ pub struct Runner {
 impl Runner {
     /// Stops taking new work, performs what's already queued, and waits for running jobs until
     /// `deadline`, after which they're abandoned (logged).
-    pub async fn shutdown(self, deadline: Duration) {
+    pub async fn shutdown(mut self, deadline: Duration) {
         let _ = self.stopping.send(true);
-        if tokio::time::timeout(deadline, futures_util::future::join_all(self.workers)).await.is_err() {
+        if tokio::time::timeout(deadline, futures_util::future::join_all(&mut self.workers)).await.is_err() {
+            // dropping a [JoinHandle] detaches its worker, which could still run queued jobs
+            for worker in self.workers {
+                worker.abort();
+            }
             tracing::warn!("jobs still running at shutdown were abandoned");
         }
     }
@@ -229,11 +233,12 @@ async fn work(queue: Arc<Mutex<mpsc::Receiver<Work>>>, app: App, registry: Arc<R
 async fn next(queue: &Mutex<mpsc::Receiver<Work>>, stopping: &mut watch::Receiver<bool>) -> Option<Work> {
     let mut queue = queue.lock().await;
     tokio::select! {
-        work = queue.recv() => work,
+        biased;
         () = stopped(stopping) => {
             queue.close();
             queue.recv().await
         }
+        work = queue.recv() => work,
     }
 }
 

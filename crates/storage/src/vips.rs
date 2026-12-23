@@ -293,7 +293,12 @@ mod tests {
         for (format, accepts) in [("jpg", false), ("png", false), ("gif", true), ("webp", true)] {
             let path = dir.path().join(format!("moon.{format}"));
             image.write_to_file(&path).unwrap();
-            assert_eq!(loader_accepts_page(&cstring(&path).unwrap()), accepts, "{format}");
+            // [pngload] accepts [page] in libvips 8.19 but not in the pinned 8.16 build
+            if format != "png" || version().unwrap().starts_with("8.16.") {
+                assert_eq!(loader_accepts_page(&cstring(&path).unwrap()), accepts, "{format}");
+            }
+            let loaded = Image::load_for_processing(&path).unwrap();
+            assert_eq!((loaded.width(), loaded.height()), (image.width(), image.height()), "{format}");
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -78,8 +78,72 @@ fn publish(outbox: &Sender<Update>, notifications: &Notifications, update: Updat
     }
 }
 
-fn refresh_room(api: &Option<Api>, outbox: &Sender<Update>, notifications: &Notifications, room: u64, revision: u64) {
+type RoomLoad = Box<dyn FnOnce(&dyn Fn() -> bool) + Send>;
+
+#[derive(Default)]
+struct RoomQueue {
+    active: usize,
+    revision: Option<u64>,
+    pending: Option<RoomLoad>,
+}
+
+#[derive(Default)]
+struct RoomLoader(Arc<Mutex<RoomQueue>>);
+
+impl RoomLoader {
+    fn clear(&self) {
+        let mut queue = self.0.lock().unwrap();
+        queue.pending = None;
+        queue.revision = None;
+    }
+
+    fn select(&self, revision: u64, load: impl FnOnce(&dyn Fn() -> bool) + Send + 'static) {
+        let mut queue = self.0.lock().unwrap();
+        queue.revision = Some(revision);
+        if queue.pending.replace(Box::new(load)).is_some() || queue.active == 2 {
+            return;
+        }
+        let concurrent = queue.active != 0;
+        queue.active += 1;
+        let shared = self.0.clone();
+        thread::spawn(move || {
+            // coalesce a burst for one frame before using the second network slot
+            if concurrent {
+                thread::sleep(std::time::Duration::from_millis(16));
+            }
+            loop {
+                let (revision, load) = {
+                    let mut queue = shared.lock().unwrap();
+                    let Some(load) = queue.pending.take() else {
+                        queue.active -= 1;
+                        return;
+                    };
+                    (queue.revision, load)
+                };
+                load(&|| shared.lock().unwrap().revision == revision);
+            }
+        });
+    }
+}
+
+impl Drop for RoomLoader {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn refresh_room(
+    api: &Option<Api>,
+    outbox: &Sender<Update>,
+    notifications: &Notifications,
+    room: u64,
+    revision: u64,
+    current: &dyn Fn() -> bool,
+) {
     let result = signed_in(api).and_then(|client| client.messages(room, None));
+    if !current() {
+        return;
+    }
     publish(outbox, notifications, Update::RoomPage { room, revision, result });
     let result = signed_in(api).and_then(|client| client.members(room));
     publish(outbox, notifications, Update::RoomMembers { room, revision, result });
@@ -89,6 +153,7 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
     let (commands, inbox) = mpsc::channel();
     let (outbox, updates) = mpsc::channel();
     thread::spawn(move || {
+        let loader = RoomLoader::default();
         let mut api: Option<Api> = None;
         let mut cable: Option<Cable> = None;
         let mut remembered_session = None;
@@ -167,6 +232,7 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
                     continue;
                 }
                 Command::SignOut => {
+                    loader.clear();
                     drop(cable.take());
                     let local = forget_owned(&mut remembered_session);
                     let remote = api.take().map_or(Ok(()), |client| client.sign_out());
@@ -176,25 +242,33 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
                         (Ok(()), Ok(())) => Ok(()),
                     })
                 }
-                Command::SelectRoom { room, revision } | Command::Refresh { room, revision } => {
-                    let periodic = matches!(command, Command::Refresh { .. });
-                    if !periodic && let Some(cable) = &cable {
+                Command::SelectRoom { room, revision } => {
+                    if let Some(cable) = &cable {
                         cable.select_room(room.unwrap_or(0));
                     }
-                    if periodic || room.is_some() {
+                    if let Some(room) = room {
                         let client = api.clone();
                         let outbox = outbox.clone();
                         let notifications = notifications.clone();
-                        thread::spawn(move || {
-                            if let Some(room) = room {
-                                refresh_room(&client, &outbox, &notifications, room, revision);
-                            }
-                            if periodic {
-                                let rooms = signed_in(&client).and_then(Api::rooms);
-                                publish(&outbox, &notifications, Update::Refreshed { revision, rooms });
-                            }
+                        loader.select(revision, move |current| {
+                            refresh_room(&client, &outbox, &notifications, room, revision, current);
                         });
+                    } else {
+                        loader.clear();
                     }
+                    continue;
+                }
+                Command::Refresh { room, revision } => {
+                    let client = api.clone();
+                    let outbox = outbox.clone();
+                    let notifications = notifications.clone();
+                    thread::spawn(move || {
+                        if let Some(room) = room {
+                            refresh_room(&client, &outbox, &notifications, room, revision, &|| true);
+                        }
+                        let rooms = signed_in(&client).and_then(Api::rooms);
+                        publish(&outbox, &notifications, Update::Refreshed { revision, rooms });
+                    });
                     continue;
                 }
                 Command::Messages { room, before } => Update::Messages {
@@ -248,4 +322,67 @@ pub fn start(notifications: Arc<Notifications>) -> (Sender<Command>, Receiver<Up
         }
     });
     (commands, updates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Barrier, time::Duration};
+
+    #[test]
+    fn only_the_last_waiting_room_is_loaded() {
+        let loader = RoomLoader::default();
+        let gate = Arc::new(Barrier::new(3));
+        let (started, requests) = mpsc::channel();
+        let (members, results) = mpsc::channel();
+        for revision in 1..=64 {
+            let gate = gate.clone();
+            let started = started.clone();
+            let members = members.clone();
+            loader.select(revision, move |current| {
+                started.send(revision).unwrap();
+                if revision <= 2 {
+                    gate.wait();
+                }
+                if current() {
+                    members.send(revision).unwrap();
+                }
+            });
+            if revision <= 2 {
+                assert_eq!(requests.recv_timeout(Duration::from_secs(5)).unwrap(), revision);
+            }
+        }
+        drop((started, members));
+        gate.wait();
+        assert_eq!(requests.iter().collect::<Vec<_>>(), [64]);
+        assert_eq!(results.iter().collect::<Vec<_>>(), [64]);
+    }
+
+    #[test]
+    fn clearing_a_selection_cancels_pending_and_follow_up_requests() {
+        let loader = RoomLoader::default();
+        let (started, requests) = mpsc::channel();
+        let (follow_up, results) = mpsc::channel();
+        let gate = Arc::new(Barrier::new(3));
+        for revision in 1..=3 {
+            let gate = gate.clone();
+            let started = started.clone();
+            let follow_up = follow_up.clone();
+            loader.select(revision, move |current| {
+                started.send(revision).unwrap();
+                if revision <= 2 {
+                    gate.wait();
+                }
+                follow_up.send(current()).unwrap();
+            });
+            if revision <= 2 {
+                assert_eq!(requests.recv_timeout(Duration::from_secs(5)).unwrap(), revision);
+            }
+        }
+        loader.clear();
+        drop((started, follow_up));
+        gate.wait();
+        assert!(requests.recv().is_err());
+        assert_eq!(results.iter().collect::<Vec<_>>(), [false, false]);
+    }
 }

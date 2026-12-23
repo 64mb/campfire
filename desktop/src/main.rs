@@ -284,6 +284,10 @@ impl Desktop {
                 .or_else(|| self.rooms.first().map(|room| room.id));
             self.open_room(next);
         }
+        // switching rooms also caches the previous room, so prune after [open_room]
+        let visible = |id: &u64| self.rooms.iter().any(|room| room.id == *id);
+        self.room_cache.retain(|id, _| visible(id));
+        self.drafts.retain(|id, _| visible(id));
     }
 
     fn apply_page(&mut self, page: Messages, older: bool) {
@@ -410,8 +414,10 @@ impl Desktop {
                 Update::RoomMembers { room, revision, result } => {
                     if self.accepts_room_update(room, revision) {
                         self.selecting_room = false;
-                        if let Ok(members) = result {
-                            self.members = members;
+                        match result {
+                            Ok(members) => self.members = members,
+                            Err(error) if error == api::UNAUTHORIZED => self.expire_session(),
+                            Err(_) => {}
                         }
                     }
                 }
@@ -422,6 +428,7 @@ impl Desktop {
                     self.busy = false;
                     match result {
                         Ok(page) => self.apply_page(page, older),
+                        Err(error) if error == api::UNAUTHORIZED => self.expire_session(),
                         Err(error) => self.error = Some(error),
                     }
                 }
@@ -437,6 +444,7 @@ impl Desktop {
                             self.retry = None;
                         }
                         Ok(_) => {}
+                        Err(error) if error == api::UNAUTHORIZED => self.expire_session(),
                         Err(error) => self.error = Some(error),
                     }
                 }
@@ -474,6 +482,10 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    fn upload_dialog_key(&self) -> (&'static str, u64, Option<u64>) {
+        ("upload", self.generation, self.room)
     }
 
     fn submit(&mut self, room: u64) {
@@ -695,7 +707,7 @@ impl Desktop {
                 }
                 ui.row().gap(8).children(|ui| {
                     if ui.button("Attach file").icon(IconName::Paperclip).disabled(locked).clicked() {
-                        ui.show_file_dialog("upload", FileDialog::open_file());
+                        ui.show_file_dialog(self.upload_dialog_key(), FileDialog::open_file());
                     }
                     if self.file.is_some() && ui.button("Remove attachment").icon(IconName::Trash).disabled(locked).clicked() {
                         self.file = None;
@@ -723,7 +735,7 @@ impl Desktop {
             ui.show_file_dialog("download", FileDialog::save_file().file_name(filename));
             self.download = Some(attachment);
         }
-        if let Some([path]) = ui.file_dialog_result("upload") {
+        if let Some([path]) = ui.file_dialog_result(self.upload_dialog_key()) {
             self.file = Some(path.clone());
         }
         if let Some([target]) = ui.file_dialog_result("download")
@@ -973,6 +985,49 @@ mod room_tests {
         desktop.updates = updates;
         desktop.signed_in = true;
         (desktop, inbox, outbox)
+    }
+
+    #[test]
+    fn removed_rooms_lose_cached_history_and_drafts_including_the_active_room() {
+        let (mut desktop, _inbox, _) = desktop();
+        for id in 1..=3 {
+            desktop.open_room(Some(id));
+            desktop.room_loading_since = None;
+            desktop.draft = format!("draft {id}");
+        }
+        let room = |id| Room { id, name: format!("room {id}"), kind: "closed".into(), involvement: None };
+        desktop.update_rooms(Rooms { rooms: vec![room(2)], last_room_id: None });
+        assert_eq!(desktop.room, Some(2));
+        assert_eq!(desktop.draft, "draft 2");
+        assert!(desktop.drafts.is_empty());
+        assert!(desktop.room_cache.is_empty());
+    }
+
+    #[test]
+    fn expired_session_during_send_closes_the_room_immediately() {
+        let (mut desktop, inbox, updates) = desktop();
+        desktop.open_room(Some(1));
+        desktop.draft = "test".into();
+        desktop.submit(1);
+        updates.send(Update::Sent { room: 1, result: Err(api::UNAUTHORIZED.into()) }).unwrap();
+        desktop.receive();
+        assert!(!desktop.signed_in);
+        assert!(desktop.room.is_none());
+        assert!(desktop.drafts.is_empty());
+        assert!(matches!(inbox.try_iter().last(), Some(Command::SignOut)));
+    }
+
+    #[test]
+    fn upload_dialog_result_only_matches_the_original_room_and_session() {
+        let (mut desktop, _inbox, _) = desktop();
+        desktop.open_room(Some(1));
+        let opened = desktop.upload_dialog_key();
+        desktop.open_room(Some(2));
+        assert_ne!(desktop.upload_dialog_key(), opened);
+        desktop.open_room(Some(1));
+        assert_eq!(desktop.upload_dialog_key(), opened);
+        desktop.generation += 1;
+        assert_ne!(desktop.upload_dialog_key(), opened);
     }
 
     #[test]

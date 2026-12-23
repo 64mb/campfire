@@ -261,6 +261,28 @@ fn client_message_id_defaults_to_a_uuid() {
 }
 
 #[test]
+fn pagination_keeps_messages_with_the_same_creation_time() {
+    let t = TestDb::new();
+    let room = id("hq");
+    t.clock.travel_to(jiff::Timestamp::new(1_900_000_000, 123_000_000).unwrap());
+    let messages: Vec<_> = (0..=PAGE_SIZE).map(|n| create(&t, "hq", "david", "same time", &format!("c{n}"))).collect();
+    // simulate millisecond timestamps from SQLite's [STRFTIME]
+    t.write(move |tx| {
+        tx.conn().execute("UPDATE messages SET created_at = substr(created_at, 1, 23) WHERE room_id = ?", [room])?;
+        Ok(())
+    });
+    let last = t.read(|c| Message::last_page(c, room));
+    assert_eq!(last, messages[1..]);
+    let first = &messages[0];
+    assert!(!t.read(|c| Message::exists_before(c, room, first)));
+    assert!(t.read(|c| Message::exists_before(c, room, &last[0])));
+    assert!(t.read(|c| Message::exists_after(c, room, first)));
+    assert_eq!(t.read(|c| Message::page_after(c, room, first)), last);
+    assert_eq!(t.read(|c| Message::page_before(c, room, &last[0])), messages[..1]);
+    assert_eq!(t.read(|c| Message::page_around(c, room, last.last().unwrap())), messages);
+}
+
+#[test]
 fn pagination() {
     let t = TestDb::new();
     let watercooler = id("watercooler");

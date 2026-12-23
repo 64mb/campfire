@@ -1,4 +1,5 @@
 mod audio;
+mod turn;
 
 use std::{
     collections::VecDeque,
@@ -39,6 +40,10 @@ pub enum CallStatus {
 }
 
 struct Control {
+    #[cfg(test)]
+    block_direct: bool,
+    #[cfg(test)]
+    turn_destination: Option<SocketAddr>,
     stop: AtomicBool,
     mic_epoch: Arc<AtomicU64>,
     status: Mutex<CallStatus>,
@@ -47,7 +52,15 @@ struct Control {
 impl Default for Control {
     fn default() -> Self {
         // require an explicit unmute before sending live audio on a new call
-        Self { stop: AtomicBool::new(false), mic_epoch: Arc::new(AtomicU64::new(1)), status: Mutex::default() }
+        Self {
+            #[cfg(test)]
+            block_direct: false,
+            #[cfg(test)]
+            turn_destination: None,
+            stop: AtomicBool::new(false),
+            mic_epoch: Arc::new(AtomicU64::new(1)),
+            status: Mutex::default(),
+        }
     }
 }
 
@@ -144,7 +157,7 @@ fn run<A: VoiceAudio>(
             let answer = SdpAnswer::from_sdp_string(&peer.sdp).map_err(|_| "Campfire returned an invalid voice answer")?;
             rtc.sdp_api().accept_answer(pending, answer).map_err(|_| "Could not accept the voice answer")?;
             let identities = Tracks { microphone, downlinks, own_slot: peer.slot };
-            transport(&socket, local_address, rtc, identities, control, notifications, start_audio)
+            transport(&socket, status.ice_servers, rtc, identities, control, notifications, start_audio)
         })()
     };
     let cleanup =
@@ -223,6 +236,15 @@ impl<A> Devices<A> {
     }
 }
 
+fn capture_epoch(control: &Control, overdue: Duration) -> u64 {
+    // a full capture ring drops new samples, so invalidate the backlog after a stall
+    if overdue >= FRAME_TIME * 3 {
+        control.mic_epoch.fetch_add(2, Ordering::AcqRel).wrapping_add(2)
+    } else {
+        control.mic_epoch.load(Ordering::Acquire)
+    }
+}
+
 fn microphone_frame(audio: &mut impl VoiceAudio, epoch: u64) -> [f32; FRAME] {
     let captured = audio.capture(epoch);
     if epoch.is_multiple_of(2) { captured } else { [0.0; FRAME] }
@@ -248,7 +270,7 @@ impl VoiceAudio for Audio {
 
 fn transport<A: VoiceAudio>(
     socket: &UdpSocket,
-    local_address: SocketAddr,
+    ice_servers: Vec<crate::api::IceServer>,
     mut rtc: Rtc,
     ids: Tracks,
     control: &Control,
@@ -258,6 +280,21 @@ fn transport<A: VoiceAudio>(
     if ids.own_slot >= SLOTS {
         return Err("Campfire returned an invalid voice slot".into());
     }
+    let local_address = socket.local_addr().map_err(|_| "Could not read the voice socket address")?;
+    #[cfg(test)]
+    let ice_servers = ice_servers
+        .into_iter()
+        .map(|mut server| {
+            if let Some(address) = control.turn_destination
+                && server.urls.starts_with("turn:")
+            {
+                server.urls = format!("turn:{address}");
+            }
+            server
+        })
+        .collect();
+    let mut servers = Some(ice_servers);
+    let mut relay = None;
     let mut mixer = Mixer::new()?;
     let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip).map_err(|_| "Could not initialize the voice encoder")?;
     let mut sample_index = 0;
@@ -269,7 +306,16 @@ fn transport<A: VoiceAudio>(
     let mut compressed = [0; 1275];
     while !control.stop.load(Ordering::Acquire) {
         let now = Instant::now();
-        rtc.handle_input(Input::Timeout(now)).map_err(|_| "The voice transport stopped")?;
+        if !rtc.is_connected()
+            && now.duration_since(devices.disconnected_since) >= Duration::from_millis(500)
+            && let Some(servers) = servers.take()
+        {
+            relay = turn::Relay::start(servers);
+        }
+        if let Some(relay) = &mut relay {
+            relay.poll(&mut rtc, local_address);
+        }
+        rtc.handle_input(Input::Timeout(Instant::now())).map_err(|_| "The voice transport stopped")?;
         let mut network_deadline = now;
         for _ in 0..128 {
             match rtc.poll_output().map_err(|_| "The voice transport stopped")? {
@@ -278,7 +324,15 @@ fn transport<A: VoiceAudio>(
                     break;
                 }
                 Output::Transmit(packet) => {
-                    socket.send_to(&packet.contents, packet.destination).map_err(|_| "Could not send voice packets")?;
+                    if relay.as_ref().is_some_and(|relay| relay.send(packet.source, packet.destination, &packet.contents)) {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    if control.block_direct {
+                        continue;
+                    }
+                    // routing errors on the direct path must leave the relay path usable
+                    let _ = socket.send_to(&packet.contents, packet.destination);
                 }
                 Output::Event(Event::MediaData(data)) => {
                     if rtc.is_connected()
@@ -313,8 +367,8 @@ fn transport<A: VoiceAudio>(
                 return Err("An audio device disconnected".into());
             }
             if now >= next_frame {
+                let epoch = capture_epoch(control, now - next_frame);
                 next_frame = (next_frame + FRAME_TIME).max(now + FRAME_TIME / 2);
-                let epoch = control.mic_epoch.load(Ordering::Acquire);
                 let microphone = microphone_frame(audio, epoch);
                 audio.play(&mixer.frame(now));
                 if rtc.is_connected()
@@ -353,6 +407,16 @@ fn transport<A: VoiceAudio>(
                 }
             }
             Err(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            // keep negotiating TURN when a blocked direct route returns an ICMP error
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionRefused
+                        | ErrorKind::HostUnreachable
+                        | ErrorKind::NetworkUnreachable
+                        | ErrorKind::PermissionDenied
+                ) => {}
             Err(_) => return Err("Could not receive voice packets".into()),
         }
     }

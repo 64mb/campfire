@@ -230,6 +230,7 @@ CREATE UNIQUE INDEX index_active_storage_variant_records_uniqueness ON active_st
 struct Comparison {
     compare_images: bool,
     compare_video: bool,
+    video_outputs: J,
     mismatches: Vec<String>,
     identical: Vec<String>,
 }
@@ -249,7 +250,15 @@ impl Comparison {
             // Straight to stderr: libtest captures eprintln! from passing tests.
             let _ = writeln!(std::io::stderr(), "note: skipping byte comparisons that depend on versions: {versions}");
         }
-        Self { compare_images, compare_video, mismatches: vec![], identical: vec![] }
+        // ffmpeg's arm64 JPEG differs from amd64, which also changes its WebP derivatives
+        // a caller-provided [CAMPFIRE_STORAGE_VECTORS] already describes its own host
+        let video_outputs =
+            if cfg!(all(target_os = "linux", target_arch = "aarch64")) && std::env::var_os("CAMPFIRE_STORAGE_VECTORS").is_none() {
+                serde_json::from_str(include_str!("../../../vectors/storage-video-linux-arm64.json")).unwrap()
+            } else {
+                J::Null
+            };
+        Self { compare_images, compare_video, video_outputs, mismatches: vec![], identical: vec![] }
     }
 
     /// Row fields that don't depend on processing output always match; checksum, size and
@@ -261,6 +270,8 @@ impl Comparison {
         let compare = !processed || if video { self.compare_video } else { self.compare_images };
         if compare {
             assert_eq!(actual.metadata.encode(), expected["metadata"].as_str().unwrap(), "{label} metadata");
+            let expected =
+                if video { self.video_outputs.get(expected["checksum"].as_str().unwrap()).unwrap_or(expected) } else { expected };
             if actual.checksum.as_deref() == expected["checksum"].as_str() && actual.byte_size == expected["byte_size"].as_i64().unwrap() {
                 self.identical.push(label.to_string());
             } else {

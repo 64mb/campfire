@@ -14,7 +14,7 @@ export function MessageActions(props: {
   message: Message;
   current: User;
   text: (en: string, ru: string) => string;
-  update: (message: Message) => void;
+  beginUpdate: () => (message: Message) => void;
   remove: (id: number) => void;
 }) {
   const t = props.text;
@@ -49,6 +49,7 @@ export function MessageActions(props: {
     setNotice("");
     setBusy(true);
     try {
+      const update = props.beginUpdate();
       const fields = new FormData(event.currentTarget as HTMLFormElement);
       if (action === "delete") {
         await api(path(), { method: "DELETE" });
@@ -62,11 +63,11 @@ export function MessageActions(props: {
         }
         fields.set("message[body]", editor.html());
         const updated = await api<Message>(path(), { method: "PATCH", body: fields });
-        props.update(updated);
+        update(updated);
         close?.click();
       } else {
         await api(`${path()}/boosts`, { method: "POST", body: fields });
-        props.update(await api<Message>(path()));
+        update(await api<Message>(path()));
         close?.click();
       }
     } catch { setNotice(t("Could not save your change.", "Не удалось сохранить изменение.")); }
@@ -74,9 +75,10 @@ export function MessageActions(props: {
   }
 
   async function removeBoost(id: number) {
+    const update = props.beginUpdate();
     try {
       await api(`${path()}/boosts/${id}`, { method: "DELETE" });
-      props.update(await api<Message>(path()));
+      update(await api<Message>(path()));
     } catch { setNotice(t("Could not remove the boost.", "Не удалось удалить реакцию.")); }
   }
 
